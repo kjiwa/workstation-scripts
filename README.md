@@ -83,7 +83,7 @@ macos/keep-awake.sh claude
 
 ### macos/prune-caches.sh
 
-Prunes regenerable caches while keeping data that is still in use.
+Prunes caches and unused Docker data.
 
 ```sh
 macos/prune-caches.sh [-h|--help] [-n|--dry-run] [--install-agent]
@@ -98,8 +98,11 @@ Options:
 - `-h`, `--help`: Show usage.
 
 Behavior:
-- Runs `brew cleanup`, `uv cache prune`, `npm cache verify`, `docker image prune -f`, and `docker builder prune -f`.
-  Stopped containers and Docker volumes are left alone.
+- Runs `brew cleanup --prune=all`, `uv cache prune`, `npm cache verify`,
+  `docker image prune -a -f --filter until=168h`, `docker volume prune -f`, and `docker builder prune -f`.
+  This removes images that no container uses and that were built over 7 days ago (locally built ones included), and
+  unused anonymous volumes. Stopped containers and named volumes are left alone. Docker is skipped unless `$DOCKER_HOST`
+  or the current context is a local `unix://` socket.
 - Removes Terraform plugin cache versions that no `.terraform.lock.hcl` under the source directories pins, plus every
   symlink in the cache. The cache is `$TF_PLUGIN_CACHE_DIR` (default `~/.terraform.d/plugin-cache`); the source
   directories are the colon-separated `$PRUNE_SRC_DIRS` (default `~/src`). Skipped if a source directory is missing or holds no lock files.

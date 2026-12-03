@@ -21,6 +21,9 @@ printf '%s %s\n' "$(basename "$0")" "$*" >> "$TOOL_LOG"
 if [ "$(basename "$0")" = "docker" ] && [ "${1:-}" = "info" ]; then
   exit "${MOCK_DOCKER_INFO_EXIT:-0}"
 fi
+if [ "$(basename "$0")" = "docker" ] && [ "${1:-}" = "context" ]; then
+  printf '%s\n' "$MOCK_DOCKER_CONTEXT_HOST"
+fi
 if [ "$(basename "$0")" = "launchctl" ] && [ "${1:-}" = "bootout" ]; then
   exit "${MOCK_BOOTOUT_EXIT:-0}"
 fi
@@ -60,6 +63,8 @@ setup() {
   export TOOL_LOG="$TEST_TMP/tool.log"
   export UNAME_OS="Darwin"
   export MOCK_DOCKER_INFO_EXIT=0
+  export MOCK_DOCKER_CONTEXT_HOST="unix:///var/run/docker.sock"
+  unset DOCKER_HOST
   export MOCK_BOOTOUT_EXIT=0
   export MOCK_PLUTIL_EXIT=0
   export HOME="$TEST_TMP/home"
@@ -115,10 +120,11 @@ test_runs_tool_prunes() {
   run_capture "$REPO_DIR/macos/prune-caches.sh"
   assert_status "exits 0" 0 "$RUN_STATUS"
   _test_log="$(cat "$TOOL_LOG")"
-  assert_contains "runs brew cleanup" "$_test_log" "brew cleanup"
+  assert_contains "runs brew cleanup" "$_test_log" "brew cleanup --prune=all"
   assert_contains "runs uv cache prune" "$_test_log" "uv cache prune"
   assert_contains "runs npm cache verify" "$_test_log" "npm cache verify"
-  assert_contains "runs docker image prune" "$_test_log" "docker image prune -f"
+  assert_contains "runs docker image prune" "$_test_log" "docker image prune -a -f --filter until=168h"
+  assert_eq "prunes anonymous volumes only" "docker volume prune -f" "$(grep '^docker volume' "$TOOL_LOG")"
   assert_contains "runs docker builder prune" "$_test_log" "docker builder prune -f"
   teardown
 }
@@ -130,6 +136,24 @@ test_docker_daemon_unreachable_is_skipped() {
   assert_status "exits 0" 0 "$RUN_STATUS"
   assert_contains "reports daemon unreachable" "$RUN_STDOUT" "daemon unreachable"
   assert_not_contains "does not prune images" "$(cat "$TOOL_LOG")" "docker image prune"
+  assert_not_contains "does not prune volumes" "$(cat "$TOOL_LOG")" "docker volume prune"
+  teardown
+}
+
+test_docker_remote_daemon_is_skipped() {
+  setup
+  MOCK_DOCKER_CONTEXT_HOST="ssh://user@example.com"
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_status "exits 0" 0 "$RUN_STATUS"
+  assert_contains "reports remote daemon" "$RUN_STDOUT" "skipping docker: remote daemon ssh://user@example.com"
+  assert_not_contains "does not prune a remote context" "$(cat "$TOOL_LOG")" "prune -"
+  MOCK_DOCKER_CONTEXT_HOST="unix:///var/run/docker.sock"
+  export DOCKER_HOST="tcp://example.com:2375"
+  : > "$TOOL_LOG"
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_contains "honours DOCKER_HOST" "$RUN_STDOUT" "skipping docker: remote daemon tcp://example.com:2375"
+  assert_not_contains "does not prune a remote host" "$(cat "$TOOL_LOG")" "docker image prune"
+  unset DOCKER_HOST
   teardown
 }
 
@@ -262,9 +286,10 @@ test_dry_run_changes_nothing() {
   assert_contains "reports symlink" "$RUN_STDOUT" "would remove $TF_PLUGIN_CACHE_DIR/registry.terraform.io/hashicorp/aws/6.98.0"
   assert_contains "reports stale session" "$RUN_STDOUT" "would remove $PRUNE_CLAUDE_TMP_DIR/-proj/stale"
   assert_contains "reports stale loose file" "$RUN_STDOUT" "would remove $PRUNE_CLAUDE_TMP_DIR/loose-old"
-  assert_contains "reports tool commands" "$RUN_STDOUT" "would run brew cleanup"
+  assert_contains "reports tool commands" "$RUN_STDOUT" "would run brew cleanup --prune=all"
   assert_eq "tree unchanged" "$_test_before" "$(find "$TF_PLUGIN_CACHE_DIR" "$PRUNE_CLAUDE_TMP_DIR" | sort)"
-  assert_eq "runs only the read-only docker probe" "docker info" "$(cat "$TOOL_LOG")"
+  assert_eq "runs only the read-only docker probes" "docker context inspect --format {{.Endpoints.docker.Host}}
+docker info" "$(cat "$TOOL_LOG")"
   teardown
 }
 
@@ -343,6 +368,7 @@ main() {
   test_non_darwin_os
   test_runs_tool_prunes
   test_docker_daemon_unreachable_is_skipped
+  test_docker_remote_daemon_is_skipped
   test_missing_tools_are_skipped
   test_terraform_prunes_unpinned_and_symlinks
   test_terraform_skipped_when_source_dir_missing
