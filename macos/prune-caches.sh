@@ -42,8 +42,9 @@ Behavior:
     'npm cache verify'.
   - Runs 'docker image prune -a', 'docker volume prune', and
     'docker builder prune'. Removes images that no container uses and
-    that were built over $DOCKER_IMAGE_MAX_AGE_HOURS hours ago, and unused anonymous
-    volumes. Stopped containers and named volumes are left alone.
+    that were added to the local image store over $DOCKER_IMAGE_MAX_AGE_HOURS hours
+    ago, and unused anonymous volumes. Stopped containers and named
+    volumes are left alone.
     Skipped unless the Docker endpoint is a local unix:// socket.
   - Removes Terraform plugin cache versions that no .terraform.lock.hcl
     under the source directories pins, and every symlink in the cache.

@@ -100,7 +100,7 @@ Options:
 Behavior:
 - Runs `brew cleanup --prune=all`, `uv cache prune`, `npm cache verify`,
   `docker image prune -a -f --filter until=168h`, `docker volume prune -f`, and `docker builder prune -f`.
-  This removes images that no container uses and that were built over 7 days ago (locally built ones included), and
+  This removes images that no container uses and that were added to the local image store over 7 days ago (locally built ones included), and
   unused anonymous volumes. Stopped containers and named volumes are left alone. Docker is skipped unless `$DOCKER_HOST`
   or the current context is a local `unix://` socket.
 - Removes Terraform plugin cache versions that no `.terraform.lock.hcl` under the source directories pins, plus every
