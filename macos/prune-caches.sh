@@ -2,6 +2,7 @@
 set -eu
 
 readonly CLAUDE_TMP_MAX_AGE_DAYS=7
+readonly DOCKER_IMAGE_MAX_AGE_HOURS=168
 readonly CLAUDE_TMP_INTERNAL_ENTRIES="bash-edit-diff plugin-tool-staging"
 _tf_cache_dir="${TF_PLUGIN_CACHE_DIR:-$HOME/.terraform.d/plugin-cache}"
 readonly TF_CACHE_DIR="${_tf_cache_dir%/}"
@@ -24,7 +25,7 @@ _usage() {
   cat <<EOF
 Usage: $_usage_prog [-h|--help] [-n|--dry-run] [--install-agent]
 
-Prune regenerable caches while keeping data that is still in use.
+Prune caches and unused Docker data.
 
 Options:
   -h, --help     Show this help message and exit.
@@ -37,9 +38,13 @@ Options:
                  what would be written and run.
 
 Behavior:
-  - Runs 'brew cleanup', 'uv cache prune', 'npm cache verify', and
-    'docker image prune -f' plus 'docker builder prune -f'. Stopped
-    containers and volumes are left alone.
+  - Runs 'brew cleanup --prune=all', 'uv cache prune', and
+    'npm cache verify'.
+  - Runs 'docker image prune -a', 'docker volume prune', and
+    'docker builder prune'. Removes images that no container uses and
+    that were built over $DOCKER_IMAGE_MAX_AGE_HOURS hours ago, and unused anonymous
+    volumes. Stopped containers and named volumes are left alone.
+    Skipped unless the Docker endpoint is a local unix:// socket.
   - Removes Terraform plugin cache versions that no .terraform.lock.hcl
     under the source directories pins, and every symlink in the cache.
     Cache: \$TF_PLUGIN_CACHE_DIR (default ~/.terraform.d/plugin-cache).
@@ -131,7 +136,7 @@ _report_step() {
 
 _prune_brew() {
   _have_tool brew || return 0
-  _run_tool brew cleanup
+  _run_tool brew cleanup --prune=all
 }
 
 _prune_uv() {
@@ -144,13 +149,30 @@ _prune_npm() {
   _run_tool npm cache verify
 }
 
+_docker_endpoint() {
+  if [ -n "${DOCKER_HOST:-}" ]; then
+    printf '%s\n' "$DOCKER_HOST"
+    return 0
+  fi
+  docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || :
+}
+
 _prune_docker() {
   _have_tool docker || return 0
+  _prune_docker_endpoint="$(_docker_endpoint)"
+  case "$_prune_docker_endpoint" in
+    unix://*) ;;
+    *)
+      _warn "skipping docker: remote daemon ${_prune_docker_endpoint:-unknown}"
+      return 0
+      ;;
+  esac
   if ! docker info >/dev/null 2>&1; then
     _warn "skipping docker: daemon unreachable"
     return 0
   fi
-  _run_tool docker image prune -f
+  _run_tool docker image prune -a -f --filter "until=${DOCKER_IMAGE_MAX_AGE_HOURS}h"
+  _run_tool docker volume prune -f
   _run_tool docker builder prune -f
 }
 
