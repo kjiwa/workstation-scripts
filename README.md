@@ -83,7 +83,7 @@ macos/keep-awake.sh claude
 
 ### macos/prune-caches.sh
 
-Prunes caches and unused Docker data.
+Prunes caches and unused Docker data, then reports disk usage.
 
 ```sh
 macos/prune-caches.sh [-h|--help] [-n|--dry-run] [--install-agent]
@@ -92,23 +92,35 @@ macos/prune-caches.sh [-h|--help] [-n|--dry-run] [--install-agent]
 Options:
 - `-n`, `--dry-run`: Print each action as `would remove <path>` or `would run <command>` and change nothing.
 - `--install-agent`: Write `~/Library/LaunchAgents/local.workstation-scripts.prune-caches.plist` and load it with
-  `launchctl bootout` then `launchctl bootstrap`, replacing a loaded agent. The agent runs this script Sundays at
+  `launchctl bootout` then `launchctl bootstrap`, replacing a loaded agent. The agent runs this script daily at
   10:00, logs to `~/Library/Logs/prune-caches.log`, and gets a `PATH` that includes `/opt/homebrew/bin`, `~/.local/bin` and the default fnm Node. The plist is
   checked with `plutil -lint`. With `--dry-run`, prints what would be written and run.
 - `-h`, `--help`: Show usage.
 
 Behavior:
-- Runs `brew cleanup --prune=all`, `uv cache prune`, `npm cache verify`,
-  `docker image prune -a -f --filter until=168h`, `docker volume prune -f`, and `docker builder prune -f`.
+- Runs `brew cleanup --prune=all`.
+- Wipes download and build caches, which are fetched again on next use: `npm cache clean --force`, `uv cache clean`,
+  and `pip3 cache purge`. Runs `pre-commit gc`. Removes the Go build cache, `~/Library/Caches/esphome`, and `_npx`
+  installs unmodified for 2 days. Also cleans `npm-cache` and `uv-cache` under `$PRUNE_SANDBOX_CACHE_DIR`
+  (default `/private/tmp/claude`). A cache whose directory does not exist, or a uv cache that stays in use for 30
+  seconds, is skipped.
+- Runs `docker image prune -a -f --filter until=168h`, `docker volume prune -f`, and `docker builder prune -f`.
   This removes images that no container uses and that were added to the local image store over 7 days ago (locally built ones included), and
   unused anonymous volumes. Stopped containers and named volumes are left alone. Docker is skipped unless `$DOCKER_HOST`
   or the current context is a local `unix://` socket.
 - Removes Terraform plugin cache versions that no `.terraform.lock.hcl` under the source directories pins, plus every
   symlink in the cache. The cache is `$TF_PLUGIN_CACHE_DIR` (default `~/.terraform.d/plugin-cache`); the source
   directories are the colon-separated `$PRUNE_SRC_DIRS` (default `~/src`). Skipped if a source directory is missing or holds no lock files.
-- Removes Claude session directories and loose files under `$PRUNE_CLAUDE_TMP_DIR` (default `/private/tmp/claude-<uid>`)
-  that contain nothing modified in the last 7 days. `bash-edit-diff` and `plugin-tool-staging` are kept, and symlinks
+- Removes Claude session directories, scratchpads (`s/<id>`), and loose files under `$PRUNE_CLAUDE_TMP_DIR` (default
+  `/private/tmp/claude-<uid>`) that contain nothing modified in the last 2 days. `bash-edit-diff` and `plugin-tool-staging` are kept, and symlinks
   are never followed.
+- In each Hugging Face repo under `$HF_HUB_CACHE` (default `~/.cache/huggingface/hub`), keeps the snapshots that
+  `refs/` names and the newest by modification time. Removes the other snapshots, and blobs over 60 minutes old that no
+  kept snapshot links to. A repo with no snapshots is left alone.
+- Removes the VS Code extension directories that `~/.vscode/extensions/.obsolete` names (needs `jq`), and the entries in
+  `Code/CachedExtensionVSIXs` and `Code/logs` under `~/Library/Application Support` with nothing modified in the last
+  2 days.
+- Prints `df -h /System/Volumes/Data` and shows a macOS notification at 80% used or more.
 - Reports a missing tool or an unreachable Docker daemon on stderr and skips it.
 - Requires macOS (Darwin).
 
@@ -121,7 +133,7 @@ macos/prune-caches.sh --dry-run
 # Prune
 macos/prune-caches.sh
 
-# Install the weekly LaunchAgent
+# Install the daily LaunchAgent
 macos/prune-caches.sh --install-agent
 ```
 
