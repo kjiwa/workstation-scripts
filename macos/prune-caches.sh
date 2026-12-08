@@ -91,6 +91,21 @@ Behavior:
 EOF
 }
 
+# Truncates in place because launchd already holds the log open.
+_rotate_agent_log() {
+  [ "${XPC_SERVICE_NAME:-}" = "$AGENT_LABEL" ] || return 0
+  if [ "$_dry_run" -eq 1 ]; then
+    printf 'would rotate %s\n' "$AGENT_LOG"
+    return 0
+  fi
+  if ! cp -f "$AGENT_LOG" "$AGENT_LOG.1"; then
+    _warn "cannot rotate $AGENT_LOG"
+    _failed=1
+    return 0
+  fi
+  : > "$AGENT_LOG"
+}
+
 _have_tool() {
   _have_tool_name="$1"
   if command -v "$_have_tool_name" >/dev/null 2>&1; then
@@ -264,13 +279,17 @@ _collect_terraform_pins() {
 }
 
 _prune_terraform_symlinks() {
-  _prune_terraform_symlinks_link=""
+  if ! _prune_terraform_symlinks_links="$(find "$TF_CACHE_DIR" -type l)"; then
+    _warn "cannot list symlinks under $TF_CACHE_DIR"
+    _failed=1
+    return 0
+  fi
   while IFS= read -r _prune_terraform_symlinks_link; do
     [ -n "$_prune_terraform_symlinks_link" ] || continue
     _remove_path "$_prune_terraform_symlinks_link"
     _remove_empty_parents "$_prune_terraform_symlinks_link" "$TF_CACHE_DIR"
   done <<EOF
-$(find "$TF_CACHE_DIR" -type l)
+$_prune_terraform_symlinks_links
 EOF
 }
 
@@ -556,6 +575,7 @@ main() {
     exit 0
   fi
 
+  _rotate_agent_log
   _prune_brew
   _prune_tool_caches
   _prune_sandbox_caches
