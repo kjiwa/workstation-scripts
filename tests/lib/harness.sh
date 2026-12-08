@@ -71,7 +71,8 @@ run_capture() {
 
 setup_test_tmp() {
   # macOS ignores TMPDIR when mktemp has no template.
-  TEST_TMP="$(mktemp -d "${TMPDIR:-/tmp}/workstation-scripts.XXXXXX")"
+  _setup_test_tmp_base="${TMPDIR:-/tmp}"
+  TEST_TMP="$(mktemp -d "${_setup_test_tmp_base%/}/workstation-scripts.XXXXXX")"
   export TEST_TMP
   OLD_PATH="$PATH"
   export OLD_PATH

@@ -2,7 +2,7 @@
 set -eu
 
 # shellcheck source=lib/cli.sh
-. "$(cd "$(dirname "$0")" && pwd -P)/lib/cli.sh"
+. "$(CDPATH='' cd "$(dirname "$0")" && pwd -P)/lib/cli.sh"
 
 readonly STALE_MAX_AGE_DAYS=2
 readonly HF_BLOB_MIN_AGE_MINUTES=60
@@ -283,7 +283,6 @@ _prune_terraform_symlinks() {
   if ! _prune_terraform_symlinks_links="$(find "$TF_CACHE_DIR" -type l)"; then
     _warn "cannot list symlinks under $TF_CACHE_DIR"
     _failed=1
-    return 0
   fi
   while IFS= read -r _prune_terraform_symlinks_link; do
     [ -n "$_prune_terraform_symlinks_link" ] || continue
@@ -535,7 +534,7 @@ _check_disk() {
 }
 
 # shellcheck source=lib/launch-agent.sh
-. "$(cd "$(dirname "$0")" && pwd -P)/lib/launch-agent.sh"
+. "$(CDPATH='' cd "$(dirname "$0")" && pwd -P)/lib/launch-agent.sh"
 
 _agent_plist_schedule() {
   cat <<EOF

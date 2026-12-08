@@ -2,12 +2,12 @@
 # Hermetic unit tests for macos/wifi-roam-log.sh using mock binaries and temp trees.
 set -eu
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd "$(dirname "$0")" && pwd)"
 readonly SCRIPT_DIR
 # shellcheck source=../lib/harness.sh
 . "$SCRIPT_DIR/../lib/harness.sh"
 
-REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_DIR="$(CDPATH='' cd "$SCRIPT_DIR/../.." && pwd)"
 readonly REPO_DIR
 readonly SCRIPT="$REPO_DIR/macos/wifi-roam-log.sh"
 readonly PLIST_NAME="local.workstation-scripts.wifi-roam-log.plist"
@@ -103,7 +103,7 @@ test_install_agent_writes_plist_and_loads() {
   assert_status "exits 0" 0 "$RUN_STATUS"
   _test_plist="$HOME/Library/LaunchAgents/$PLIST_NAME"
   _test_content="$(cat "$_test_plist")"
-  _test_script="$(cd "$REPO_DIR/macos" && pwd -P)/wifi-roam-log.sh"
+  _test_script="$(CDPATH='' cd "$REPO_DIR/macos" && pwd -P)/wifi-roam-log.sh"
   assert_contains "has label" "$_test_content" "<string>local.workstation-scripts.wifi-roam-log</string>"
   assert_contains "has absolute script path" "$_test_content" "<string>$_test_script</string>"
   assert_contains "runs at load" "$_test_content" "<key>RunAtLoad</key>

@@ -4,6 +4,9 @@ POSIX shell utilities for workstation administration and configuration.
 
 ## Scripts
 
+Run the scripts from a checkout: they source `macos/lib/` relative to their own path, so a copy or a symlink to a
+script does not run.
+
 ### macos/mount-smb.sh
 
 Mounts an SMB share on macOS with safe defaults.
@@ -57,7 +60,9 @@ macos/keep-awake.sh [-h|--help] [--] [command [args...]]
 ```
 
 Arguments:
-- `command [args...]`: Optional command to run. When specified, executes the command under `caffeinate` while sleep is disabled, restores original sleep settings on completion, and exits with the command's exit code. When omitted, keeps the system awake interactively until interrupted with `Ctrl-C`.
+- `command [args...]`: Optional command to run. When specified, executes the command under `caffeinate` while sleep is
+  disabled, restores original sleep settings on completion, and exits with the command's exit code. When omitted, keeps
+  the system awake interactively until interrupted with `Ctrl-C`.
 
 Options:
 - `-h`, `--help`: Show usage.
@@ -141,7 +146,8 @@ macos/prune-caches.sh --install-agent
 
 ### macos/wifi-roam-log.sh
 
-Streams the kernel Wi-Fi roam rows. The unified log keeps them for about a day; a LaunchAgent running this script keeps them in a file.
+Streams the kernel Wi-Fi roam rows. The unified log keeps them for about a day; a LaunchAgent running this script keeps
+them in a file.
 
 ```sh
 macos/wifi-roam-log.sh [-h|--help] [-n|--dry-run] [--install-agent]
@@ -185,4 +191,5 @@ Run the test suite and repository consistency checks:
 ./bin/check.sh
 ```
 
-`bin/check.sh` validates script executability, lints with ShellCheck (or `sh -n`), checks markdown formatting, and runs the unit test suite (`tests/run.sh`).
+`bin/check.sh` validates script executability, lints with ShellCheck (or `sh -n`), checks markdown formatting, and runs
+the unit test suite (`tests/run.sh`).

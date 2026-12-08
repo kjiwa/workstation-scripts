@@ -2,7 +2,7 @@
 set -eu
 
 # shellcheck source=lib/cli.sh
-. "$(cd "$(dirname "$0")" && pwd -P)/lib/cli.sh"
+. "$(CDPATH='' cd "$(dirname "$0")" && pwd -P)/lib/cli.sh"
 
 _cleanup_done=0
 _cleanup_status=0

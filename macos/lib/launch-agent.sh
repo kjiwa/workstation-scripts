@@ -9,13 +9,14 @@ _xml_escape() {
 }
 
 _script_path() {
-  _script_path_dir="$(cd "$(dirname "$0")" && pwd -P)"
+  _script_path_dir="$(CDPATH='' cd "$(dirname "$0")" && pwd -P)"
   printf '%s/%s' "$_script_path_dir" "$(basename "$0")"
 }
 
 _agent_plist_content() {
   _agent_plist_content_script="$(_xml_escape "$1")"
   _agent_plist_content_log="$(_xml_escape "$AGENT_LOG")"
+  _agent_plist_content_path="$(_xml_escape "$AGENT_PATH_ENV")"
   cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -37,7 +38,7 @@ EOF
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>$AGENT_PATH_ENV</string>
+    <string>$_agent_plist_content_path</string>
   </dict>
 </dict>
 </plist>

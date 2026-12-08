@@ -1,13 +1,13 @@
 #!/bin/sh
-# Hermetic unit tests for bin/check.sh's shellcheck-missing fallback.
+# Hermetic unit tests for bin/check.sh.
 set -eu
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd "$(dirname "$0")" && pwd)"
 readonly SCRIPT_DIR
 # shellcheck source=../lib/harness.sh
 . "$SCRIPT_DIR/../lib/harness.sh"
 
-REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_DIR="$(CDPATH='' cd "$SCRIPT_DIR/../.." && pwd)"
 readonly REPO_DIR
 
 # Runs a copy of bin/check.sh against a scratch repo so the recursive
@@ -104,6 +104,8 @@ test_fails_on_markdown_without_trailing_newline() {
 }
 
 test_fails_on_unreadable_markdown() {
+  # Root reads a mode 000 file.
+  [ "$(id -u)" -ne 0 ] || return 0
   setup
   printf 'text\n' >"$TEST_TMP/repo/notes.md"
   chmod 000 "$TEST_TMP/repo/notes.md"

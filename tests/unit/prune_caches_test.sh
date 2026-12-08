@@ -2,12 +2,12 @@
 # Hermetic unit tests for macos/prune-caches.sh using mock binaries and temp trees.
 set -eu
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd "$(dirname "$0")" && pwd)"
 readonly SCRIPT_DIR
 # shellcheck source=../lib/harness.sh
 . "$SCRIPT_DIR/../lib/harness.sh"
 
-REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_DIR="$(CDPATH='' cd "$SCRIPT_DIR/../.." && pwd)"
 readonly REPO_DIR
 readonly OLD_STAMP="202001010000"
 
@@ -459,15 +459,19 @@ test_terraform_skipped_when_no_lock_files() {
 }
 
 test_unreadable_terraform_cache_fails_the_run() {
+  # Root reads a mode 000 directory.
+  [ "$(id -u)" -ne 0 ] || return 0
   setup
   _make_provider hashicorp aws 6.60.0
   _make_lock repo-a hashicorp aws 6.72.0
   mkdir -p "$TF_PLUGIN_CACHE_DIR/locked"
+  ln -s /nonexistent "$TF_PLUGIN_CACHE_DIR/dangling"
   chmod 000 "$TF_PLUGIN_CACHE_DIR/locked"
   run_capture "$REPO_DIR/macos/prune-caches.sh"
   chmod 700 "$TF_PLUGIN_CACHE_DIR/locked"
   assert_status "exits 1" 1 "$RUN_STATUS"
   assert_contains "reports the unreadable cache" "$RUN_STDOUT" "cannot list symlinks under $TF_PLUGIN_CACHE_DIR"
+  assert_eq "still removes the listed symlinks" no "$(_exists "$TF_PLUGIN_CACHE_DIR/dangling")"
   assert_eq "still prunes unpinned versions" no "$(_exists "$TF_PLUGIN_CACHE_DIR/registry.terraform.io/hashicorp/aws/6.60.0")"
   teardown
 }
@@ -616,13 +620,22 @@ test_failed_log_copy_keeps_log() {
   teardown
 }
 
+test_install_agent_escapes_home_in_plist() {
+  setup
+  export HOME="$TEST_TMP/a&b"
+  run_capture "$REPO_DIR/macos/prune-caches.sh" --install-agent --dry-run
+  assert_contains "escapes the PATH entries" "$RUN_STDOUT" "a&amp;b/.local/bin"
+  assert_not_contains "leaves no bare ampersand" "$RUN_STDOUT" "a&b/.local/bin"
+  teardown
+}
+
 test_install_agent_writes_plist_and_loads() {
   setup
   run_capture "$REPO_DIR/macos/prune-caches.sh" --install-agent
   assert_status "exits 0" 0 "$RUN_STATUS"
   _test_plist="$HOME/Library/LaunchAgents/local.workstation-scripts.prune-caches.plist"
   _test_content="$(cat "$_test_plist")"
-  _test_script="$(cd "$REPO_DIR/macos" && pwd -P)/prune-caches.sh"
+  _test_script="$(CDPATH='' cd "$REPO_DIR/macos" && pwd -P)/prune-caches.sh"
   assert_contains "has label" "$_test_content" "<string>local.workstation-scripts.prune-caches</string>"
   assert_contains "has absolute script path" "$_test_content" "<string>$_test_script</string>"
   assert_not_contains "runs daily" "$_test_content" "<key>Weekday</key>"
@@ -712,6 +725,7 @@ main() {
   test_manual_run_leaves_log
   test_agent_dry_run_leaves_log
   test_failed_log_copy_keeps_log
+  test_install_agent_escapes_home_in_plist
   test_install_agent_writes_plist_and_loads
   test_install_agent_is_idempotent
   test_install_agent_dry_run_changes_nothing

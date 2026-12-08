@@ -2,7 +2,7 @@
 # Runs all unit test suites for workstation-scripts.
 set -eu
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd "$(dirname "$0")" && pwd)"
 readonly SCRIPT_DIR
 
 SUITES_RUN=0

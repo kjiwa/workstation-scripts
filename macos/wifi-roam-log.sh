@@ -2,7 +2,7 @@
 set -eu
 
 # shellcheck source=lib/cli.sh
-. "$(cd "$(dirname "$0")" && pwd -P)/lib/cli.sh"
+. "$(CDPATH='' cd "$(dirname "$0")" && pwd -P)/lib/cli.sh"
 
 readonly AGENT_LABEL="local.workstation-scripts.wifi-roam-log"
 readonly AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
@@ -37,7 +37,7 @@ EOF
 }
 
 # shellcheck source=lib/launch-agent.sh
-. "$(cd "$(dirname "$0")" && pwd -P)/lib/launch-agent.sh"
+. "$(CDPATH='' cd "$(dirname "$0")" && pwd -P)/lib/launch-agent.sh"
 
 _agent_plist_schedule() {
   cat <<EOF

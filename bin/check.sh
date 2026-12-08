@@ -2,7 +2,7 @@
 # Repository consistency and validation check.
 set -eu
 
-REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_DIR="$(CDPATH='' cd "$(dirname "$0")/.." && pwd)"
 readonly REPO_DIR
 
 _check_executables() {
