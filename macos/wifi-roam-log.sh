@@ -39,35 +39,12 @@ EOF
 # shellcheck source=lib/launch-agent.sh
 . "$(cd "$(dirname "$0")" && pwd -P)/lib/launch-agent.sh"
 
-_agent_plist_content() {
-  _agent_plist_content_script="$(_xml_escape "$1")"
-  _agent_plist_content_log="$(_xml_escape "$AGENT_LOG")"
+_agent_plist_schedule() {
   cat <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>$AGENT_LABEL</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$_agent_plist_content_script</string>
-  </array>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
-  <key>StandardOutPath</key>
-  <string>$_agent_plist_content_log</string>
-  <key>StandardErrorPath</key>
-  <string>$_agent_plist_content_log</string>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key>
-    <string>$AGENT_PATH_ENV</string>
-  </dict>
-</dict>
-</plist>
 EOF
 }
 

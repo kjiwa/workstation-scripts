@@ -1,6 +1,7 @@
-# Sourced by macos scripts that install a LaunchAgent. The caller defines
-# AGENT_LABEL, AGENT_PLIST, AGENT_LOG, _dry_run, _warn and
-# _agent_plist_content <script-path>, and runs _install_agent_main.
+# Sourced by macos scripts that install a LaunchAgent. The caller sources
+# cli.sh, defines AGENT_LABEL, AGENT_PLIST, AGENT_LOG, AGENT_PATH_ENV, _dry_run
+# and _agent_plist_schedule (the plist keys that say when to run), and runs
+# _install_agent_main.
 # shellcheck disable=SC2154
 
 _xml_escape() {
@@ -10,6 +11,37 @@ _xml_escape() {
 _script_path() {
   _script_path_dir="$(cd "$(dirname "$0")" && pwd -P)"
   printf '%s/%s' "$_script_path_dir" "$(basename "$0")"
+}
+
+_agent_plist_content() {
+  _agent_plist_content_script="$(_xml_escape "$1")"
+  _agent_plist_content_log="$(_xml_escape "$AGENT_LOG")"
+  cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$AGENT_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$_agent_plist_content_script</string>
+  </array>
+EOF
+  _agent_plist_schedule
+  cat <<EOF
+  <key>StandardOutPath</key>
+  <string>$_agent_plist_content_log</string>
+  <key>StandardErrorPath</key>
+  <string>$_agent_plist_content_log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>$AGENT_PATH_ENV</string>
+  </dict>
+</dict>
+</plist>
+EOF
 }
 
 _write_agent_plist() {
