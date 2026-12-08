@@ -34,7 +34,8 @@ _check_markdown() {
   _check_markdown_files=$(find "$_check_markdown_dir" -name "*.md" -not -path '*/.*') || exit 1
   while IFS= read -r _check_markdown_file; do
     [ -n "$_check_markdown_file" ] || continue
-    if [ -n "$(tail -c 1 "$_check_markdown_file")" ]; then
+    _check_markdown_last=$(tail -c 1 "$_check_markdown_file") || exit 1
+    if [ -n "$_check_markdown_last" ]; then
       printf 'Missing trailing newline: %s\n' "$_check_markdown_file" >&2
       exit 1
     fi

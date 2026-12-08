@@ -103,6 +103,15 @@ test_fails_on_markdown_without_trailing_newline() {
   teardown
 }
 
+test_fails_on_unreadable_markdown() {
+  setup
+  printf 'text\n' >"$TEST_TMP/repo/notes.md"
+  chmod 000 "$TEST_TMP/repo/notes.md"
+  run_capture env PATH="$TEST_TMP/path" "$TEST_TMP/repo/bin/check.sh"
+  assert_status "exits 1 on an unreadable markdown file" 1 "$RUN_STATUS"
+  teardown
+}
+
 test_fails_when_script_listing_fails() {
   setup
   _create_failing_find "$TEST_TMP/path" '*.sh'
@@ -124,6 +133,7 @@ main() {
   test_no_warning_when_shellcheck_present
   test_fails_on_non_executable_script
   test_fails_on_markdown_without_trailing_newline
+  test_fails_on_unreadable_markdown
   test_fails_when_script_listing_fails
   test_fails_when_markdown_listing_fails
   test_summary
