@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# shellcheck source=lib/cli.sh
+. "$(cd "$(dirname "$0")" && pwd -P)/lib/cli.sh"
+
 _cleanup_done=0
 _cleanup_status=0
 _caffeinate_pid=""
@@ -8,9 +11,8 @@ _keepalive_pid=""
 _sleep_modified=0
 
 _usage() {
-  _usage_prog="$1"
   cat <<EOF
-Usage: $_usage_prog [-h|--help] [--] [command [args...]]
+Usage: $PROGRAM [-h|--help] [--] [command [args...]]
 
 Prevent macOS from sleeping when idle or when the laptop lid is closed.
 
@@ -36,35 +38,9 @@ Behavior:
 EOF
 }
 
-_exit_usage() {
-  _exit_usage_prog="$1"
-  _exit_usage_code="$2"
-  if [ "$_exit_usage_code" -eq 0 ]; then
-    _usage "$_exit_usage_prog"
-  else
-    _usage "$_exit_usage_prog" >&2
-  fi
-  exit "$_exit_usage_code"
-}
-
-_check_platform() {
-  _check_platform_prog="$1"
-  if [ "$(uname -s)" != "Darwin" ]; then
-    printf '%s: error: macOS (Darwin) required\n' "$_check_platform_prog" >&2
-    exit 1
-  fi
-}
-
-_check_sudo() {
-  _check_sudo_prog="$1"
-  if ! sudo -v; then
-    printf '%s: error: sudo authentication failed\n' "$_check_sudo_prog" >&2
-    exit 1
-  fi
-}
-
 _get_sleep_disabled() {
-  _get_sleep_disabled_state="$(pmset -g | awk '/^[[:space:]]*SleepDisabled/ {print $2}')"
+  _get_sleep_disabled_settings="$(pmset -g)" || _die "failed to read sleep settings"
+  _get_sleep_disabled_state="$(printf '%s\n' "$_get_sleep_disabled_settings" | awk '/^[[:space:]]*SleepDisabled/ {print $2}')"
   case "$_get_sleep_disabled_state" in
     1) echo 1 ;;
     *) echo 0 ;;
@@ -110,7 +86,7 @@ _cleanup() {
     _sleep_modified=0
     printf 'Restoring sleep settings...\n' >&2
     if ! sudo -n pmset -a disablesleep 0 >/dev/null 2>&1; then
-      printf '%s: error: failed to restore sleep settings (sudo credentials may have expired); run manually: sudo pmset -a disablesleep 0\n' "$_main_prog" >&2
+      _warn "error: failed to restore sleep settings (sudo credentials may have expired); run manually: sudo pmset -a disablesleep 0"
     fi
   fi
 
@@ -129,19 +105,17 @@ _handle_signal() {
 }
 
 main() {
-  _main_prog="$(basename "$0")"
-
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
-        _exit_usage "$_main_prog" 0
+        _exit_usage 0
         ;;
       --)
         shift
         break
         ;;
       -*)
-        _exit_usage "$_main_prog" 1
+        _exit_usage 1
         ;;
       *)
         break
@@ -149,8 +123,8 @@ main() {
     esac
   done
 
-  _check_platform "$_main_prog"
-  _check_sudo "$_main_prog"
+  _check_platform
+  _check_sudo
 
   trap '_cleanup' EXIT
   trap '_handle_signal INT 130' INT
@@ -160,8 +134,7 @@ main() {
   _main_initial_sleep_disabled="$(_get_sleep_disabled)"
   if [ "$_main_initial_sleep_disabled" -eq 0 ]; then
     if ! sudo pmset -a disablesleep 1; then
-      printf '%s: error: failed to disable sleep\n' "$_main_prog" >&2
-      exit 1
+      _die "failed to disable sleep"
     fi
     _sleep_modified=1
   fi

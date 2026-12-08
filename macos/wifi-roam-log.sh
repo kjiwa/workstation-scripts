@@ -1,20 +1,21 @@
 #!/bin/sh
 set -eu
 
+# shellcheck source=lib/cli.sh
+. "$(cd "$(dirname "$0")" && pwd -P)/lib/cli.sh"
+
 readonly AGENT_LABEL="local.workstation-scripts.wifi-roam-log"
 readonly AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 readonly AGENT_LOG="$HOME/Library/Logs/wifi-roam.log"
 readonly AGENT_PATH_ENV="/usr/bin:/bin:/usr/sbin:/sbin"
 readonly PREDICATE='process == "kernel" AND (eventMessage CONTAINS "handleBssTransEvent" OR eventMessage CONTAINS "Link down because assoc fail" OR eventMessage CONTAINS "handleRoam")'
 
-_prog=""
 _dry_run=0
 _install_agent=0
 
 _usage() {
-  _usage_prog="$1"
   cat <<EOF
-Usage: $_usage_prog [-h|--help] [-n|--dry-run] [--install-agent]
+Usage: $PROGRAM [-h|--help] [-n|--dry-run] [--install-agent]
 
 Stream the kernel Wi-Fi roam rows to stdout. The unified log keeps them for
 about a day; a LaunchAgent running this script keeps them in a file.
@@ -33,27 +34,6 @@ Behavior:
     BSS transition, association failure and roam rows.
   - Requires macOS.
 EOF
-}
-
-_exit_usage() {
-  _exit_usage_code="$1"
-  if [ "$_exit_usage_code" -eq 0 ]; then
-    _usage "$_prog"
-  else
-    _usage "$_prog" >&2
-  fi
-  exit "$_exit_usage_code"
-}
-
-_check_platform() {
-  if [ "$(uname -s)" != "Darwin" ]; then
-    printf '%s: error: macOS (Darwin) required\n' "$_prog" >&2
-    exit 1
-  fi
-}
-
-_warn() {
-  printf '%s: %s\n' "$_prog" "$1" >&2
 }
 
 # shellcheck source=lib/launch-agent.sh
@@ -100,8 +80,6 @@ _stream_roam_rows() {
 }
 
 main() {
-  _prog="$(basename "$0")"
-
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)

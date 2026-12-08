@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# shellcheck source=lib/cli.sh
+. "$(cd "$(dirname "$0")" && pwd -P)/lib/cli.sh"
+
 readonly STALE_MAX_AGE_DAYS=2
 readonly HF_BLOB_MIN_AGE_MINUTES=60
 readonly UV_LOCK_TIMEOUT_SECONDS=30
@@ -29,7 +32,6 @@ readonly VSCODE_DATA_DIR="$HOME/Library/Application Support/Code"
 readonly NEWLINE="
 "
 
-_prog=""
 _dry_run=0
 _install_agent=0
 _failed=0
@@ -37,9 +39,8 @@ _step_kb=0
 _step_count=0
 
 _usage() {
-  _usage_prog="$1"
   cat <<EOF
-Usage: $_usage_prog [-h|--help] [-n|--dry-run] [--install-agent]
+Usage: $PROGRAM [-h|--help] [-n|--dry-run] [--install-agent]
 
 Prune caches and unused Docker data, then report disk usage.
 
@@ -88,27 +89,6 @@ Behavior:
   - Reports a missing tool on stderr and skips it.
   - Requires macOS.
 EOF
-}
-
-_exit_usage() {
-  _exit_usage_code="$1"
-  if [ "$_exit_usage_code" -eq 0 ]; then
-    _usage "$_prog"
-  else
-    _usage "$_prog" >&2
-  fi
-  exit "$_exit_usage_code"
-}
-
-_check_platform() {
-  if [ "$(uname -s)" != "Darwin" ]; then
-    printf '%s: error: macOS (Darwin) required\n' "$_prog" >&2
-    exit 1
-  fi
-}
-
-_warn() {
-  printf '%s: %s\n' "$_prog" "$1" >&2
 }
 
 _have_tool() {
@@ -573,8 +553,6 @@ EOF
 }
 
 main() {
-  _prog="$(basename "$0")"
-
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
