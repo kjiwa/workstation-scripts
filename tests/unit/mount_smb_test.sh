@@ -132,8 +132,7 @@ _create_mocks() {
 }
 
 setup() {
-  TEST_TMP="$(mktemp -d)"
-  export TEST_TMP
+  setup_test_tmp
   export MOUNT_LOG="$TEST_TMP/mount.log"
   export MDUTIL_LOG="$TEST_TMP/mdutil.log"
   export SUDO_LOG="$TEST_TMP/sudo.log"
@@ -154,14 +153,7 @@ setup() {
 
   _create_mocks "$TEST_TMP/bin"
 
-  OLD_PATH="$PATH"
-  export OLD_PATH
   export PATH="$TEST_TMP/bin:$PATH"
-}
-
-teardown() {
-  export PATH="$OLD_PATH"
-  rm -rf "$TEST_TMP"
 }
 
 test_help_short() {

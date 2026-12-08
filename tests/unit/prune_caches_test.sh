@@ -124,8 +124,7 @@ LOCK
 }
 
 setup() {
-  TEST_TMP="$(mktemp -d)"
-  export TEST_TMP
+  setup_test_tmp
   export TOOL_LOG="$TEST_TMP/tool.log"
   export UNAME_OS="Darwin"
   export MOCK_DOCKER_INFO_EXIT=0
@@ -151,14 +150,7 @@ setup() {
     _create_mock_tool "$TEST_TMP/bin" "$_setup_tool"
   done
 
-  OLD_PATH="$PATH"
-  export OLD_PATH
   export PATH="$TEST_TMP/bin:$PATH"
-}
-
-teardown() {
-  export PATH="$OLD_PATH"
-  rm -rf "$TEST_TMP"
 }
 
 _exists() {

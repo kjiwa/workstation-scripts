@@ -43,18 +43,9 @@ _create_minimal_path() {
 }
 
 setup() {
-  TEST_TMP="$(mktemp -d)"
-  export TEST_TMP
+  setup_test_tmp
   _create_scratch_repo "$TEST_TMP/repo"
   _create_minimal_path "$TEST_TMP/path"
-
-  OLD_PATH="$PATH"
-  export OLD_PATH
-}
-
-teardown() {
-  export PATH="$OLD_PATH"
-  rm -rf "$TEST_TMP"
 }
 
 test_warns_when_shellcheck_missing() {

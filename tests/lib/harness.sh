@@ -69,6 +69,19 @@ run_capture() {
   fi
 }
 
+setup_test_tmp() {
+  # macOS ignores TMPDIR when mktemp has no template.
+  TEST_TMP="$(mktemp -d "${TMPDIR:-/tmp}/workstation-scripts.XXXXXX")"
+  export TEST_TMP
+  OLD_PATH="$PATH"
+  export OLD_PATH
+}
+
+teardown() {
+  export PATH="$OLD_PATH"
+  rm -rf "$TEST_TMP"
+}
+
 create_mock_uname() {
   _create_mock_uname_dir="$1"
   cat <<'MOCK' >"$_create_mock_uname_dir/uname"
