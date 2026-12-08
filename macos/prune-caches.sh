@@ -51,8 +51,9 @@ Options:
       --install-agent
                  Install and load a LaunchAgent that runs this script
                  daily at 10:00, replacing a loaded one. Logs to
-                 ~/Library/Logs/prune-caches.log. With --dry-run, print
-                 what would be written and run.
+                 ~/Library/Logs/prune-caches.log and keeps the previous
+                 run in prune-caches.log.1. With --dry-run, print what
+                 would be written and run.
 
 Behavior:
   - Runs 'brew cleanup --prune=all'.

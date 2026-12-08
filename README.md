@@ -93,8 +93,9 @@ Options:
 - `-n`, `--dry-run`: Print each action as `would remove <path>` or `would run <command>` and change nothing.
 - `--install-agent`: Write `~/Library/LaunchAgents/local.workstation-scripts.prune-caches.plist` and load it with
   `launchctl bootout` then `launchctl bootstrap`, replacing a loaded agent. The agent runs this script daily at
-  10:00, logs to `~/Library/Logs/prune-caches.log`, and gets a `PATH` that includes `/opt/homebrew/bin`, `~/.local/bin` and the default fnm Node. The plist is
-  checked with `plutil -lint`. With `--dry-run`, prints what would be written and run.
+  10:00, logs to `~/Library/Logs/prune-caches.log`, keeps the previous run in `prune-caches.log.1`, and gets a `PATH`
+  that includes `/opt/homebrew/bin`, `~/.local/bin` and the default fnm Node. The plist is checked with
+  `plutil -lint`. With `--dry-run`, prints what would be written and run.
 - `-h`, `--help`: Show usage.
 
 Behavior:
@@ -105,15 +106,16 @@ Behavior:
   (default `/private/tmp/claude`). A cache whose directory does not exist, or a uv cache that stays in use for 30
   seconds, is skipped.
 - Runs `docker image prune -a -f --filter until=168h`, `docker volume prune -f`, and `docker builder prune -f`.
-  This removes images that no container uses and that were added to the local image store over 7 days ago (locally built ones included), and
-  unused anonymous volumes. Stopped containers and named volumes are left alone. Docker is skipped unless `$DOCKER_HOST`
-  or the current context is a local `unix://` socket.
+  This removes images that no container uses and that were added to the local image store over 7 days ago (locally
+  built ones included), and unused anonymous volumes. Stopped containers and named volumes are left alone. Docker is
+  skipped unless `$DOCKER_HOST` or the current context is a local `unix://` socket.
 - Removes Terraform plugin cache versions that no `.terraform.lock.hcl` under the source directories pins, plus every
   symlink in the cache. The cache is `$TF_PLUGIN_CACHE_DIR` (default `~/.terraform.d/plugin-cache`); the source
-  directories are the colon-separated `$PRUNE_SRC_DIRS` (default `~/src`). Skipped if a source directory is missing or holds no lock files.
+  directories are the colon-separated `$PRUNE_SRC_DIRS` (default `~/src`). Skipped if a source directory is missing or
+  holds no lock files.
 - Removes Claude session directories, scratchpads (`s/<id>`), and loose files under `$PRUNE_CLAUDE_TMP_DIR` (default
-  `/private/tmp/claude-<uid>`) that contain nothing modified in the last 2 days. `bash-edit-diff` and `plugin-tool-staging` are kept, and symlinks
-  are never followed.
+  `/private/tmp/claude-<uid>`) that contain nothing modified in the last 2 days. `bash-edit-diff` and
+  `plugin-tool-staging` are kept, and symlinks are never followed.
 - In each Hugging Face repo under `$HF_HUB_CACHE` (default `~/.cache/huggingface/hub`), keeps the snapshots that
   `refs/` names and the newest by modification time. Removes the other snapshots, and blobs over 60 minutes old that no
   kept snapshot links to. A repo with no snapshots is left alone.
