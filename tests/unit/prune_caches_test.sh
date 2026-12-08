@@ -18,6 +18,10 @@ _create_mock_tool() {
 #!/bin/sh
 set -eu
 printf '%s %s\n' "$(basename "$0")" "$*" >> "$TOOL_LOG"
+if [ "$(basename "$0")" = "uv" ] && [ -n "${MOCK_UV_ERROR:-}" ]; then
+  printf '%s\n' "$MOCK_UV_ERROR" >&2
+  exit 2
+fi
 if [ "$(basename "$0")" = "docker" ] && [ "${1:-}" = "info" ]; then
   exit "${MOCK_DOCKER_INFO_EXIT:-0}"
 fi
@@ -191,8 +195,7 @@ test_runs_tool_prunes() {
   _test_log="$(cat "$TOOL_LOG")"
   assert_eq "runs cache commands in order" "brew cleanup --prune=all
 npm cache clean --force
-uv cache clean
-go clean -cache
+uv cache clean --cache-dir $HOME/.cache/uv
 pip3 cache purge
 pre-commit gc
 npm cache clean --force --cache $PRUNE_SANDBOX_CACHE_DIR/npm-cache
@@ -235,6 +238,8 @@ test_absent_caches_are_skipped_quietly() {
   setup
   mkdir -p "$HOME/Library/Caches/pip"
   : > "$HOME/Library/Caches/pip/selfcheck.json"
+  mkdir -p "$HOME/Library/Caches/pip/selfcheck"
+  : > "$HOME/Library/Caches/pip/selfcheck/0123abcd"
   run_capture "$REPO_DIR/macos/prune-caches.sh"
   assert_status "exits 0" 0 "$RUN_STATUS"
   assert_eq "runs no cache commands" "brew cleanup --prune=all" "$(grep -E '^(brew|npm|uv|go|pip3|pre-commit) ' "$TOOL_LOG")"
@@ -253,12 +258,31 @@ test_failed_wipe_fails_the_run() {
   teardown
 }
 
-test_esphome_cache_is_removed() {
+test_busy_uv_cache_is_skipped() {
   setup
-  mkdir -p "$HOME/Library/Caches/esphome/build"
+  _make_caches
+  MOCK_UV_ERROR="error: Timeout (30s) when waiting for lock"
+  export MOCK_UV_ERROR
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_status "exits 0" 0 "$RUN_STATUS"
+  assert_contains "reports the busy cache" "$RUN_STDOUT" "skipping uv cache in use: $HOME/.cache/uv"
+  MOCK_UV_ERROR="error: disk on fire"
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_status "exits 1 on other uv errors" 1 "$RUN_STATUS"
+  unset MOCK_UV_ERROR
+  teardown
+}
+
+test_build_caches_are_removed() {
+  setup
+  mkdir -p "$HOME/Library/Caches/esphome/build" "$HOME/Library/Caches/go-build" "$HOME/.npm/_npx/old" "$HOME/.npm/_npx/new"
+  _age "$HOME/.npm/_npx/old"
   run_capture "$REPO_DIR/macos/prune-caches.sh"
   assert_status "exits 0" 0 "$RUN_STATUS"
   assert_eq "removes esphome cache" no "$(_exists "$HOME/Library/Caches/esphome")"
+  assert_eq "removes go build cache" no "$(_exists "$HOME/Library/Caches/go-build")"
+  assert_eq "removes stale npx install" no "$(_exists "$HOME/.npm/_npx/old")"
+  assert_eq "keeps recent npx install" yes "$(_exists "$HOME/.npm/_npx/new")"
   teardown
 }
 
@@ -374,7 +398,7 @@ test_missing_tools_are_skipped() {
   setup
   _make_caches
   _make_vscode
-  for _test_tool in brew uv npm go pip3 pre-commit docker; do
+  for _test_tool in brew uv npm pip3 pre-commit docker; do
     rm -f "$TEST_TMP/bin/$_test_tool"
   done
   _make_core_path
@@ -385,7 +409,6 @@ test_missing_tools_are_skipped() {
   assert_contains "reports uv missing" "$RUN_STDOUT" "skipping uv: not found"
   assert_contains "reports npm missing" "$RUN_STDOUT" "skipping npm: not found"
   assert_contains "reports docker missing" "$RUN_STDOUT" "skipping docker: not found"
-  assert_contains "reports go missing" "$RUN_STDOUT" "skipping go: not found"
   assert_contains "reports pip3 missing" "$RUN_STDOUT" "skipping pip3: not found"
   assert_contains "reports pre-commit missing" "$RUN_STDOUT" "skipping pre-commit: not found"
   assert_contains "reports jq missing" "$RUN_STDOUT" "skipping jq: not found"
@@ -601,7 +624,8 @@ main() {
   test_runs_tool_prunes
   test_absent_caches_are_skipped_quietly
   test_failed_wipe_fails_the_run
-  test_esphome_cache_is_removed
+  test_busy_uv_cache_is_skipped
+  test_build_caches_are_removed
   test_huggingface_keeps_ref_and_newest_snapshots
   test_huggingface_honours_hub_cache_variable
   test_vscode_removes_obsolete_and_stale

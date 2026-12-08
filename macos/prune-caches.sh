@@ -3,6 +3,7 @@ set -eu
 
 readonly STALE_MAX_AGE_DAYS=2
 readonly HF_BLOB_MIN_AGE_MINUTES=60
+readonly UV_LOCK_TIMEOUT_SECONDS=30
 readonly DISK_WARN_PERCENT=80
 readonly DATA_VOLUME="/System/Volumes/Data"
 readonly DOCKER_IMAGE_MAX_AGE_HOURS=168
@@ -17,12 +18,12 @@ readonly AGENT_PATH_ENV="$HOME/.local/share/fnm/aliases/default/bin:$HOME/.local
 readonly CLAUDE_TMP_DIR="${PRUNE_CLAUDE_TMP_DIR:-/private/tmp/claude-$(id -u)}"
 readonly SANDBOX_CACHE_DIR="${PRUNE_SANDBOX_CACHE_DIR:-/private/tmp/claude}"
 readonly NPM_CACHE="${npm_config_cache:-$HOME/.npm}"
-readonly UV_CACHE="${UV_CACHE_DIR:-$HOME/.cache/uv}"
+readonly UV_CACHE="${UV_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/uv}"
 readonly GO_CACHE="${GOCACHE:-$HOME/Library/Caches/go-build}"
 readonly PIP_CACHE="${PIP_CACHE_DIR:-$HOME/Library/Caches/pip}"
 readonly PRE_COMMIT_CACHE="${PRE_COMMIT_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/pre-commit}"
 readonly ESPHOME_CACHE="$HOME/Library/Caches/esphome"
-readonly HF_CACHE="${HF_HUB_CACHE:-$HOME/.cache/huggingface/hub}"
+readonly HF_CACHE="${HF_HUB_CACHE:-${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}/hub}"
 readonly VSCODE_EXTENSIONS_DIR="$HOME/.vscode/extensions"
 readonly VSCODE_DATA_DIR="$HOME/Library/Application Support/Code"
 readonly NEWLINE="
@@ -54,9 +55,11 @@ Options:
 
 Behavior:
   - Runs 'brew cleanup --prune=all'.
-  - Wipes download and build caches with 'npm cache clean --force',
-    'uv cache clean', 'go clean -cache', and 'pip3 cache purge', runs
-    'pre-commit gc', and removes ~/Library/Caches/esphome.
+  - Wipes download caches with 'npm cache clean --force',
+    'uv cache clean', and 'pip3 cache purge', and runs 'pre-commit gc'.
+    A uv cache that stays in use for $UV_LOCK_TIMEOUT_SECONDS seconds is skipped.
+  - Removes the Go build cache and ~/Library/Caches/esphome, and npx
+    installs unmodified for $STALE_MAX_AGE_DAYS days.
   - Wipes npm-cache and uv-cache under \$PRUNE_SANDBOX_CACHE_DIR
     (default /private/tmp/claude).
   - Skips a cache whose directory does not exist.
@@ -176,10 +179,33 @@ _wipe_cache() {
   _run_tool "$@"
 }
 
+_wipe_uv_cache() {
+  _wipe_uv_cache_dir="$1"
+  [ -d "$_wipe_uv_cache_dir" ] || return 0
+  _have_tool uv || return 0
+  if [ "$_dry_run" -eq 1 ]; then
+    printf 'would run uv cache clean --cache-dir %s\n' "$_wipe_uv_cache_dir"
+    return 0
+  fi
+  printf 'running uv cache clean --cache-dir %s\n' "$_wipe_uv_cache_dir"
+  if _wipe_uv_cache_output="$(UV_LOCK_TIMEOUT="$UV_LOCK_TIMEOUT_SECONDS" uv cache clean --cache-dir "$_wipe_uv_cache_dir" 2>&1)"; then
+    printf '%s\n' "$_wipe_uv_cache_output"
+    return 0
+  fi
+  case "$_wipe_uv_cache_output" in
+    *"waiting for lock"*) _warn "skipping uv cache in use: $_wipe_uv_cache_dir" ;;
+    *)
+      printf '%s\n' "$_wipe_uv_cache_output" >&2
+      _warn "command failed: uv cache clean --cache-dir $_wipe_uv_cache_dir"
+      _failed=1
+      ;;
+  esac
+}
+
 # Older pip exits non-zero when there is nothing to purge.
 _prune_pip() {
   [ -d "$PIP_CACHE" ] || return 0
-  if ! _prune_pip_files="$(find "$PIP_CACHE" -type f ! -name selfcheck.json)"; then
+  if ! _prune_pip_files="$(find "$PIP_CACHE" -type f ! -name selfcheck.json ! -path "*/selfcheck/*")"; then
     _warn "skipping pip3: cannot read $PIP_CACHE"
     _failed=1
     return 0
@@ -190,21 +216,22 @@ _prune_pip() {
 
 _prune_tool_caches() {
   _wipe_cache "$NPM_CACHE" npm cache clean --force
-  _wipe_cache "$UV_CACHE" uv cache clean
-  _wipe_cache "$GO_CACHE" go clean -cache
+  _wipe_uv_cache "$UV_CACHE"
   _prune_pip
   _wipe_cache "$PRE_COMMIT_CACHE" pre-commit gc
 }
 
 _prune_sandbox_caches() {
   _wipe_cache "$SANDBOX_CACHE_DIR/npm-cache" npm cache clean --force --cache "$SANDBOX_CACHE_DIR/npm-cache"
-  _wipe_cache "$SANDBOX_CACHE_DIR/uv-cache" uv cache clean --cache-dir "$SANDBOX_CACHE_DIR/uv-cache"
+  _wipe_uv_cache "$SANDBOX_CACHE_DIR/uv-cache"
 }
 
-_prune_esphome() {
-  [ -d "$ESPHOME_CACHE" ] || return 0
-  _remove_path "$ESPHOME_CACHE"
-  _report_step "esphome"
+_prune_build_caches() {
+  for _prune_build_caches_dir in "$GO_CACHE" "$ESPHOME_CACHE"; do
+    [ ! -d "$_prune_build_caches_dir" ] || _remove_path "$_prune_build_caches_dir"
+  done
+  _prune_stale_children "$NPM_CACHE/_npx"
+  _report_step "build caches"
 }
 
 _docker_endpoint() {
@@ -577,7 +604,7 @@ main() {
   _prune_brew
   _prune_tool_caches
   _prune_sandbox_caches
-  _prune_esphome
+  _prune_build_caches
   _prune_docker
   _prune_terraform
   _prune_claude_tmp

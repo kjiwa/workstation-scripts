@@ -99,10 +99,11 @@ Options:
 
 Behavior:
 - Runs `brew cleanup --prune=all`.
-- Wipes download and build caches, which are fetched again on next use: `npm cache clean --force` (the `_cacache`
-  directory; `_npx` stays), `uv cache clean`, `go clean -cache`, and `pip3 cache purge`. Runs `pre-commit gc` and
-  removes `~/Library/Caches/esphome`. Also cleans `npm-cache` and `uv-cache` under `$PRUNE_SANDBOX_CACHE_DIR`
-  (default `/private/tmp/claude`). A cache whose directory does not exist is skipped.
+- Wipes download and build caches, which are fetched again on next use: `npm cache clean --force`, `uv cache clean`,
+  and `pip3 cache purge`. Runs `pre-commit gc`. Removes the Go build cache, `~/Library/Caches/esphome`, and `_npx`
+  installs unmodified for 2 days. Also cleans `npm-cache` and `uv-cache` under `$PRUNE_SANDBOX_CACHE_DIR`
+  (default `/private/tmp/claude`). A cache whose directory does not exist, or a uv cache that stays in use for 30
+  seconds, is skipped.
 - Runs `docker image prune -a -f --filter until=168h`, `docker volume prune -f`, and `docker builder prune -f`.
   This removes images that no container uses and that were added to the local image store over 7 days ago (locally built ones included), and
   unused anonymous volumes. Stopped containers and named volumes are left alone. Docker is skipped unless `$DOCKER_HOST`
