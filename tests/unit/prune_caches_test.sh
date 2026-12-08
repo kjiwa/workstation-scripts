@@ -2,12 +2,12 @@
 # Hermetic unit tests for macos/prune-caches.sh using mock binaries and temp trees.
 set -eu
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd "$(dirname "$0")" && pwd)"
 readonly SCRIPT_DIR
 # shellcheck source=../lib/harness.sh
 . "$SCRIPT_DIR/../lib/harness.sh"
 
-REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_DIR="$(CDPATH='' cd "$SCRIPT_DIR/../.." && pwd)"
 readonly REPO_DIR
 readonly OLD_STAMP="202001010000"
 
@@ -124,13 +124,12 @@ LOCK
 }
 
 setup() {
-  TEST_TMP="$(mktemp -d)"
-  export TEST_TMP
+  setup_test_tmp
   export TOOL_LOG="$TEST_TMP/tool.log"
   export UNAME_OS="Darwin"
   export MOCK_DOCKER_INFO_EXIT=0
   export MOCK_DOCKER_CONTEXT_HOST="unix:///var/run/docker.sock"
-  unset DOCKER_HOST
+  unset DOCKER_HOST XPC_SERVICE_NAME
   unset HF_HUB_CACHE npm_config_cache UV_CACHE_DIR GOCACHE PIP_CACHE_DIR PRE_COMMIT_HOME XDG_CACHE_HOME
   export MOCK_FAIL_TOOL=""
   export MOCK_DF_EXIT=0
@@ -151,14 +150,7 @@ setup() {
     _create_mock_tool "$TEST_TMP/bin" "$_setup_tool"
   done
 
-  OLD_PATH="$PATH"
-  export OLD_PATH
   export PATH="$TEST_TMP/bin:$PATH"
-}
-
-teardown() {
-  export PATH="$OLD_PATH"
-  rm -rf "$TEST_TMP"
 }
 
 _exists() {
@@ -466,6 +458,24 @@ test_terraform_skipped_when_no_lock_files() {
   teardown
 }
 
+test_unreadable_terraform_cache_fails_the_run() {
+  # Root reads a mode 000 directory.
+  [ "$(id -u)" -ne 0 ] || return 0
+  setup
+  _make_provider hashicorp aws 6.60.0
+  _make_lock repo-a hashicorp aws 6.72.0
+  mkdir -p "$TF_PLUGIN_CACHE_DIR/locked"
+  ln -s /nonexistent "$TF_PLUGIN_CACHE_DIR/dangling"
+  chmod 000 "$TF_PLUGIN_CACHE_DIR/locked"
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  chmod 700 "$TF_PLUGIN_CACHE_DIR/locked"
+  assert_status "exits 1" 1 "$RUN_STATUS"
+  assert_contains "reports the unreadable cache" "$RUN_STDOUT" "cannot list symlinks under $TF_PLUGIN_CACHE_DIR"
+  assert_eq "still removes the listed symlinks" no "$(_exists "$TF_PLUGIN_CACHE_DIR/dangling")"
+  assert_eq "still prunes unpinned versions" no "$(_exists "$TF_PLUGIN_CACHE_DIR/registry.terraform.io/hashicorp/aws/6.60.0")"
+  teardown
+}
+
 test_claude_tmp_prune() {
   setup
   _test_root="$PRUNE_CLAUDE_TMP_DIR"
@@ -549,13 +559,83 @@ docker info" "$(cat "$TOOL_LOG")"
   teardown
 }
 
+# macOS sh overrides an exported XPC_SERVICE_NAME in its children; env passes it through.
+_run_as_agent() {
+  run_capture env XPC_SERVICE_NAME=local.workstation-scripts.prune-caches "$REPO_DIR/macos/prune-caches.sh" "$@"
+}
+
+_make_agent_log() {
+  mkdir -p "$HOME/Library/Logs"
+  printf 'previous run\n' > "$HOME/Library/Logs/prune-caches.log"
+  printf 'older run\n' > "$HOME/Library/Logs/prune-caches.log.1"
+}
+
+test_agent_run_rotates_log() {
+  setup
+  _make_agent_log
+  _run_as_agent
+  assert_status "exits 0" 0 "$RUN_STATUS"
+  assert_eq "keeps the previous run in .1" "previous run" "$(cat "$HOME/Library/Logs/prune-caches.log.1")"
+  assert_eq "empties the log" "" "$(cat "$HOME/Library/Logs/prune-caches.log")"
+  teardown
+}
+
+test_manual_run_leaves_log() {
+  setup
+  _make_agent_log
+  for _test_service in unset 0; do
+    if [ "$_test_service" = unset ]; then
+      run_capture env -u XPC_SERVICE_NAME "$REPO_DIR/macos/prune-caches.sh"
+    else
+      run_capture env XPC_SERVICE_NAME="$_test_service" "$REPO_DIR/macos/prune-caches.sh"
+    fi
+    assert_status "exits 0 with service $_test_service" 0 "$RUN_STATUS"
+    assert_eq "keeps the log with service $_test_service" "previous run" "$(cat "$HOME/Library/Logs/prune-caches.log")"
+    assert_eq "keeps .1 with service $_test_service" "older run" "$(cat "$HOME/Library/Logs/prune-caches.log.1")"
+  done
+  teardown
+}
+
+test_agent_dry_run_leaves_log() {
+  setup
+  _make_agent_log
+  _run_as_agent --dry-run
+  assert_status "exits 0" 0 "$RUN_STATUS"
+  assert_contains "reports the rotation" "$RUN_STDOUT" "would rotate $HOME/Library/Logs/prune-caches.log"
+  assert_eq "keeps the log" "previous run" "$(cat "$HOME/Library/Logs/prune-caches.log")"
+  assert_eq "keeps .1" "older run" "$(cat "$HOME/Library/Logs/prune-caches.log.1")"
+  teardown
+}
+
+test_failed_log_copy_keeps_log() {
+  setup
+  _make_agent_log
+  _create_mock_tool "$TEST_TMP/bin" cp
+  MOCK_FAIL_TOOL="cp"
+  _run_as_agent
+  assert_status "exits 1" 1 "$RUN_STATUS"
+  assert_contains "reports the failed rotation" "$RUN_STDOUT" "cannot rotate $HOME/Library/Logs/prune-caches.log"
+  assert_eq "keeps the log" "previous run" "$(cat "$HOME/Library/Logs/prune-caches.log")"
+  assert_contains "still prunes" "$(cat "$TOOL_LOG")" "brew cleanup"
+  teardown
+}
+
+test_install_agent_escapes_home_in_plist() {
+  setup
+  export HOME="$TEST_TMP/a&b"
+  run_capture "$REPO_DIR/macos/prune-caches.sh" --install-agent --dry-run
+  assert_contains "escapes the PATH entries" "$RUN_STDOUT" "a&amp;b/.local/bin"
+  assert_not_contains "leaves no bare ampersand" "$RUN_STDOUT" "a&b/.local/bin"
+  teardown
+}
+
 test_install_agent_writes_plist_and_loads() {
   setup
   run_capture "$REPO_DIR/macos/prune-caches.sh" --install-agent
   assert_status "exits 0" 0 "$RUN_STATUS"
   _test_plist="$HOME/Library/LaunchAgents/local.workstation-scripts.prune-caches.plist"
   _test_content="$(cat "$_test_plist")"
-  _test_script="$(cd "$REPO_DIR/macos" && pwd -P)/prune-caches.sh"
+  _test_script="$(CDPATH='' cd "$REPO_DIR/macos" && pwd -P)/prune-caches.sh"
   assert_contains "has label" "$_test_content" "<string>local.workstation-scripts.prune-caches</string>"
   assert_contains "has absolute script path" "$_test_content" "<string>$_test_script</string>"
   assert_not_contains "runs daily" "$_test_content" "<key>Weekday</key>"
@@ -638,8 +718,14 @@ main() {
   test_terraform_prunes_unpinned_and_symlinks
   test_terraform_skipped_when_source_dir_missing
   test_terraform_skipped_when_no_lock_files
+  test_unreadable_terraform_cache_fails_the_run
   test_claude_tmp_prune
   test_dry_run_changes_nothing
+  test_agent_run_rotates_log
+  test_manual_run_leaves_log
+  test_agent_dry_run_leaves_log
+  test_failed_log_copy_keeps_log
+  test_install_agent_escapes_home_in_plist
   test_install_agent_writes_plist_and_loads
   test_install_agent_is_idempotent
   test_install_agent_dry_run_changes_nothing

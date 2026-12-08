@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# shellcheck source=lib/cli.sh
+. "$(CDPATH='' cd "$(dirname "$0")" && pwd -P)/lib/cli.sh"
+
 readonly STALE_MAX_AGE_DAYS=2
 readonly HF_BLOB_MIN_AGE_MINUTES=60
 readonly UV_LOCK_TIMEOUT_SECONDS=30
@@ -29,7 +32,6 @@ readonly VSCODE_DATA_DIR="$HOME/Library/Application Support/Code"
 readonly NEWLINE="
 "
 
-_prog=""
 _dry_run=0
 _install_agent=0
 _failed=0
@@ -37,9 +39,8 @@ _step_kb=0
 _step_count=0
 
 _usage() {
-  _usage_prog="$1"
   cat <<EOF
-Usage: $_usage_prog [-h|--help] [-n|--dry-run] [--install-agent]
+Usage: $PROGRAM [-h|--help] [-n|--dry-run] [--install-agent]
 
 Prune caches and unused Docker data, then report disk usage.
 
@@ -50,8 +51,9 @@ Options:
       --install-agent
                  Install and load a LaunchAgent that runs this script
                  daily at 10:00, replacing a loaded one. Logs to
-                 ~/Library/Logs/prune-caches.log. With --dry-run, print
-                 what would be written and run.
+                 ~/Library/Logs/prune-caches.log and keeps the previous
+                 run in prune-caches.log.1. With --dry-run, print what
+                 would be written and run.
 
 Behavior:
   - Runs 'brew cleanup --prune=all'.
@@ -90,25 +92,19 @@ Behavior:
 EOF
 }
 
-_exit_usage() {
-  _exit_usage_code="$1"
-  if [ "$_exit_usage_code" -eq 0 ]; then
-    _usage "$_prog"
-  else
-    _usage "$_prog" >&2
+# Truncates in place because launchd already holds the log open.
+_rotate_agent_log() {
+  [ "${XPC_SERVICE_NAME:-}" = "$AGENT_LABEL" ] || return 0
+  if [ "$_dry_run" -eq 1 ]; then
+    printf 'would rotate %s\n' "$AGENT_LOG"
+    return 0
   fi
-  exit "$_exit_usage_code"
-}
-
-_check_platform() {
-  if [ "$(uname -s)" != "Darwin" ]; then
-    printf '%s: error: macOS (Darwin) required\n' "$_prog" >&2
-    exit 1
+  if ! cp -f "$AGENT_LOG" "$AGENT_LOG.1"; then
+    _warn "cannot rotate $AGENT_LOG"
+    _failed=1
+    return 0
   fi
-}
-
-_warn() {
-  printf '%s: %s\n' "$_prog" "$1" >&2
+  : > "$AGENT_LOG"
 }
 
 _have_tool() {
@@ -284,13 +280,16 @@ _collect_terraform_pins() {
 }
 
 _prune_terraform_symlinks() {
-  _prune_terraform_symlinks_link=""
+  if ! _prune_terraform_symlinks_links="$(find "$TF_CACHE_DIR" -type l)"; then
+    _warn "cannot list symlinks under $TF_CACHE_DIR"
+    _failed=1
+  fi
   while IFS= read -r _prune_terraform_symlinks_link; do
     [ -n "$_prune_terraform_symlinks_link" ] || continue
     _remove_path "$_prune_terraform_symlinks_link"
     _remove_empty_parents "$_prune_terraform_symlinks_link" "$TF_CACHE_DIR"
   done <<EOF
-$(find "$TF_CACHE_DIR" -type l)
+$_prune_terraform_symlinks_links
 EOF
 }
 
@@ -535,22 +534,10 @@ _check_disk() {
 }
 
 # shellcheck source=lib/launch-agent.sh
-. "$(cd "$(dirname "$0")" && pwd -P)/lib/launch-agent.sh"
+. "$(CDPATH='' cd "$(dirname "$0")" && pwd -P)/lib/launch-agent.sh"
 
-_agent_plist_content() {
-  _agent_plist_content_script="$(_xml_escape "$1")"
-  _agent_plist_content_log="$(_xml_escape "$AGENT_LOG")"
+_agent_plist_schedule() {
   cat <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>$AGENT_LABEL</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$_agent_plist_content_script</string>
-  </array>
   <key>StartCalendarInterval</key>
   <dict>
     <key>Hour</key>
@@ -558,23 +545,10 @@ _agent_plist_content() {
     <key>Minute</key>
     <integer>0</integer>
   </dict>
-  <key>StandardOutPath</key>
-  <string>$_agent_plist_content_log</string>
-  <key>StandardErrorPath</key>
-  <string>$_agent_plist_content_log</string>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key>
-    <string>$AGENT_PATH_ENV</string>
-  </dict>
-</dict>
-</plist>
 EOF
 }
 
 main() {
-  _prog="$(basename "$0")"
-
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help)
@@ -601,6 +575,7 @@ main() {
     exit 0
   fi
 
+  _rotate_agent_log
   _prune_brew
   _prune_tool_caches
   _prune_sandbox_caches

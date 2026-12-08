@@ -2,12 +2,12 @@
 # Hermetic unit tests for macos/keep-awake.sh using mock binaries.
 set -eu
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd "$(dirname "$0")" && pwd)"
 readonly SCRIPT_DIR
 # shellcheck source=../lib/harness.sh
 . "$SCRIPT_DIR/../lib/harness.sh"
 
-REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_DIR="$(CDPATH='' cd "$SCRIPT_DIR/../.." && pwd)"
 readonly REPO_DIR
 
 _create_mock_sudo() {
@@ -45,6 +45,7 @@ _create_mock_pmset() {
 set -eu
 printf '%s\n' "$*" >> "$PMSET_LOG"
 if [ "${1:-}" = "-g" ]; then
+  [ "${MOCK_PMSET_G_EXIT:-0}" -eq 0 ] || exit "$MOCK_PMSET_G_EXIT"
   printf ' SleepDisabled\t\t%s\n' "${MOCK_PMSET_SLEEP_DISABLED:-0}"
   exit 0
 fi
@@ -83,8 +84,7 @@ _create_mocks() {
 }
 
 setup() {
-  TEST_TMP="$(mktemp -d)"
-  export TEST_TMP
+  setup_test_tmp
   export SUDO_LOG="$TEST_TMP/sudo.log"
   export PMSET_LOG="$TEST_TMP/pmset.log"
   export CAFFEINATE_LOG="$TEST_TMP/caffeinate.log"
@@ -93,6 +93,7 @@ setup() {
   export MOCK_SUDO_N_EXIT=0
   export MOCK_PMSET_SLEEP_DISABLED=0
   export MOCK_PMSET_DISABLESLEEP_EXIT=0
+  export MOCK_PMSET_G_EXIT=0
   export MOCK_CAFFEINATE_EXIT=0
   export MOCK_CAFFEINATE_SLEEP=""
 
@@ -102,14 +103,7 @@ setup() {
 
   _create_mocks "$TEST_TMP/bin"
 
-  OLD_PATH="$PATH"
-  export OLD_PATH
   export PATH="$TEST_TMP/bin:$PATH"
-}
-
-teardown() {
-  export PATH="$OLD_PATH"
-  rm -rf "$TEST_TMP"
 }
 
 test_help_short() {
@@ -167,6 +161,17 @@ test_disablesleep_failure() {
   run_capture "$REPO_DIR/macos/keep-awake.sh"
   assert_status "exits 1 when disabling sleep fails" 1 "$RUN_STATUS"
   assert_contains "reports sleep disable failure" "$RUN_STDOUT" "failed to disable sleep"
+  teardown
+}
+
+test_sleep_state_read_failure() {
+  setup
+  MOCK_PMSET_G_EXIT=1
+  run_capture "$REPO_DIR/macos/keep-awake.sh" sh -c "echo hello"
+  assert_status "exits 1 when reading sleep state fails" 1 "$RUN_STATUS"
+
+  _test_pmset_log="$(cat "$PMSET_LOG" 2>/dev/null || true)"
+  assert_not_contains "never changes sleep settings" "$_test_pmset_log" "-a disablesleep"
   teardown
 }
 
@@ -338,6 +343,7 @@ main() {
   test_non_darwin_os
   test_sudo_failure
   test_disablesleep_failure
+  test_sleep_state_read_failure
   test_already_disabled_runs_command_and_does_not_modify_sleep
   test_disables_and_restores_sleep_around_command
   test_propagates_command_exit_code
