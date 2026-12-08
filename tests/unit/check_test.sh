@@ -42,6 +42,25 @@ _create_minimal_path() {
   done
 }
 
+# Fails the listing for one name pattern. `-exec` calls pass through, so the
+# lint step cannot mask the failure.
+_create_failing_find() {
+  _create_failing_find_dir="$1"
+  _create_failing_find_pattern="$2"
+  _create_failing_find_real="$(command -v find)"
+  # Writing through the symlink would target the real find.
+  rm "$_create_failing_find_dir/find"
+  cat <<EOF >"$_create_failing_find_dir/find"
+#!/bin/sh
+case " \$* " in
+  *" -exec "*) ;;
+  *" -name $_create_failing_find_pattern "*) exit 1 ;;
+esac
+exec "$_create_failing_find_real" "\$@"
+EOF
+  chmod +x "$_create_failing_find_dir/find"
+}
+
 setup() {
   setup_test_tmp
   _create_scratch_repo "$TEST_TMP/repo"
@@ -66,9 +85,47 @@ test_no_warning_when_shellcheck_present() {
   teardown
 }
 
+test_fails_on_non_executable_script() {
+  setup
+  printf '#!/bin/sh\nexit 0\n' >"$TEST_TMP/repo/bin/x.sh"
+  run_capture env PATH="$TEST_TMP/path" "$TEST_TMP/repo/bin/check.sh"
+  assert_status "exits 1 on a non-executable script" 1 "$RUN_STATUS"
+  assert_contains "names the non-executable script" "$RUN_STDOUT" "Script is not executable: $TEST_TMP/repo/bin/x.sh"
+  teardown
+}
+
+test_fails_on_markdown_without_trailing_newline() {
+  setup
+  printf 'no newline' >"$TEST_TMP/repo/notes.md"
+  run_capture env PATH="$TEST_TMP/path" "$TEST_TMP/repo/bin/check.sh"
+  assert_status "exits 1 on a missing trailing newline" 1 "$RUN_STATUS"
+  assert_contains "names the markdown file" "$RUN_STDOUT" "Missing trailing newline: "
+  teardown
+}
+
+test_fails_when_script_listing_fails() {
+  setup
+  _create_failing_find "$TEST_TMP/path" '*.sh'
+  run_capture env PATH="$TEST_TMP/path" "$TEST_TMP/repo/bin/check.sh"
+  assert_status "exits 1 when listing scripts fails" 1 "$RUN_STATUS"
+  teardown
+}
+
+test_fails_when_markdown_listing_fails() {
+  setup
+  _create_failing_find "$TEST_TMP/path" '*.md'
+  run_capture env PATH="$TEST_TMP/path" "$TEST_TMP/repo/bin/check.sh"
+  assert_status "exits 1 when listing markdown fails" 1 "$RUN_STATUS"
+  teardown
+}
+
 main() {
   test_warns_when_shellcheck_missing
   test_no_warning_when_shellcheck_present
+  test_fails_on_non_executable_script
+  test_fails_on_markdown_without_trailing_newline
+  test_fails_when_script_listing_fails
+  test_fails_when_markdown_listing_fails
   test_summary
 }
 

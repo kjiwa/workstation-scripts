@@ -7,12 +7,16 @@ readonly REPO_DIR
 
 _check_executables() {
   _check_executables_dir="$1"
-  find "$_check_executables_dir" -name "*.sh" -not -path '*/.*' -not -path '*/lib/*' | while IFS= read -r _check_executables_file; do
+  _check_executables_files=$(find "$_check_executables_dir" -name "*.sh" -not -path '*/.*' -not -path '*/lib/*') || exit 1
+  while IFS= read -r _check_executables_file; do
+    [ -n "$_check_executables_file" ] || continue
     if [ ! -x "$_check_executables_file" ]; then
       printf 'Script is not executable: %s\n' "$_check_executables_file" >&2
       exit 1
     fi
-  done
+  done <<EOF
+$_check_executables_files
+EOF
 }
 
 _lint_scripts() {
@@ -27,12 +31,16 @@ _lint_scripts() {
 
 _check_markdown() {
   _check_markdown_dir="$1"
-  find "$_check_markdown_dir" -name "*.md" -not -path '*/.*' | while IFS= read -r _check_markdown_file; do
+  _check_markdown_files=$(find "$_check_markdown_dir" -name "*.md" -not -path '*/.*') || exit 1
+  while IFS= read -r _check_markdown_file; do
+    [ -n "$_check_markdown_file" ] || continue
     if [ -n "$(tail -c 1 "$_check_markdown_file")" ]; then
       printf 'Missing trailing newline: %s\n' "$_check_markdown_file" >&2
       exit 1
     fi
-  done
+  done <<EOF
+$_check_markdown_files
+EOF
 }
 
 _run_tests() {
