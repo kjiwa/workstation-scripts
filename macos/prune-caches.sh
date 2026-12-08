@@ -1,7 +1,10 @@
 #!/bin/sh
 set -eu
 
-readonly CLAUDE_TMP_MAX_AGE_DAYS=7
+readonly STALE_MAX_AGE_DAYS=2
+readonly HF_BLOB_MIN_AGE_MINUTES=60
+readonly DISK_WARN_PERCENT=80
+readonly DATA_VOLUME="/System/Volumes/Data"
 readonly DOCKER_IMAGE_MAX_AGE_HOURS=168
 readonly CLAUDE_TMP_INTERNAL_ENTRIES="bash-edit-diff plugin-tool-staging"
 _tf_cache_dir="${TF_PLUGIN_CACHE_DIR:-$HOME/.terraform.d/plugin-cache}"
@@ -12,6 +15,18 @@ readonly AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 readonly AGENT_LOG="$HOME/Library/Logs/prune-caches.log"
 readonly AGENT_PATH_ENV="$HOME/.local/share/fnm/aliases/default/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 readonly CLAUDE_TMP_DIR="${PRUNE_CLAUDE_TMP_DIR:-/private/tmp/claude-$(id -u)}"
+readonly SANDBOX_CACHE_DIR="${PRUNE_SANDBOX_CACHE_DIR:-/private/tmp/claude}"
+readonly NPM_CACHE="${npm_config_cache:-$HOME/.npm}"
+readonly UV_CACHE="${UV_CACHE_DIR:-$HOME/.cache/uv}"
+readonly GO_CACHE="${GOCACHE:-$HOME/Library/Caches/go-build}"
+readonly PIP_CACHE="${PIP_CACHE_DIR:-$HOME/Library/Caches/pip}"
+readonly PRE_COMMIT_CACHE="${PRE_COMMIT_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/pre-commit}"
+readonly ESPHOME_CACHE="$HOME/Library/Caches/esphome"
+readonly HF_CACHE="${HF_HUB_CACHE:-$HOME/.cache/huggingface/hub}"
+readonly VSCODE_EXTENSIONS_DIR="$HOME/.vscode/extensions"
+readonly VSCODE_DATA_DIR="$HOME/Library/Application Support/Code"
+readonly NEWLINE="
+"
 
 _prog=""
 _dry_run=0
@@ -25,7 +40,7 @@ _usage() {
   cat <<EOF
 Usage: $_usage_prog [-h|--help] [-n|--dry-run] [--install-agent]
 
-Prune caches and unused Docker data.
+Prune caches and unused Docker data, then report disk usage.
 
 Options:
   -h, --help     Show this help message and exit.
@@ -33,13 +48,18 @@ Options:
                  'would run <command>' and change nothing.
       --install-agent
                  Install and load a LaunchAgent that runs this script
-                 weekly (Sundays 10:00), replacing a loaded one. Logs to
+                 daily at 10:00, replacing a loaded one. Logs to
                  ~/Library/Logs/prune-caches.log. With --dry-run, print
                  what would be written and run.
 
 Behavior:
-  - Runs 'brew cleanup --prune=all', 'uv cache prune', and
-    'npm cache verify'.
+  - Runs 'brew cleanup --prune=all'.
+  - Wipes download and build caches with 'npm cache clean --force',
+    'uv cache clean', 'go clean -cache', and 'pip3 cache purge', runs
+    'pre-commit gc', and removes ~/Library/Caches/esphome.
+  - Wipes npm-cache and uv-cache under \$PRUNE_SANDBOX_CACHE_DIR
+    (default /private/tmp/claude).
+  - Skips a cache whose directory does not exist.
   - Runs 'docker image prune -a', 'docker volume prune', and
     'docker builder prune'. Removes images that no container uses and
     that were added to the local image store over $DOCKER_IMAGE_MAX_AGE_HOURS hours
@@ -51,9 +71,17 @@ Behavior:
     Cache: \$TF_PLUGIN_CACHE_DIR (default ~/.terraform.d/plugin-cache).
     Source directories: colon-separated \$PRUNE_SRC_DIRS (default ~/src).
     Skipped if a source directory is missing or holds no lock files.
-  - Removes Claude session directories and loose files under
-    \$PRUNE_CLAUDE_TMP_DIR (default /private/tmp/claude-<uid>) that
-    contain nothing modified in the last $CLAUDE_TMP_MAX_AGE_DAYS days.
+  - Removes Claude session directories, scratchpads, and loose files
+    under \$PRUNE_CLAUDE_TMP_DIR (default /private/tmp/claude-<uid>)
+    that contain nothing modified in the last $STALE_MAX_AGE_DAYS days.
+  - In each Hugging Face repo under \$HF_HUB_CACHE (default
+    ~/.cache/huggingface/hub), keeps the snapshots that refs name and
+    the newest one. Removes the rest, and blobs over $HF_BLOB_MIN_AGE_MINUTES minutes old
+    that no kept snapshot links to.
+  - Removes the VS Code extensions that ~/.vscode/extensions/.obsolete
+    names (needs jq), and cached VSIXs and logs unmodified for $STALE_MAX_AGE_DAYS days.
+  - Prints the data volume usage and shows a notification at $DISK_WARN_PERCENT% or
+    more.
   - Reports a missing tool on stderr and skips it.
   - Requires macOS.
 EOF
@@ -140,14 +168,43 @@ _prune_brew() {
   _run_tool brew cleanup --prune=all
 }
 
-_prune_uv() {
-  _have_tool uv || return 0
-  _run_tool uv cache prune
+_wipe_cache() {
+  _wipe_cache_dir="$1"
+  shift
+  [ -d "$_wipe_cache_dir" ] || return 0
+  _have_tool "$1" || return 0
+  _run_tool "$@"
 }
 
-_prune_npm() {
-  _have_tool npm || return 0
-  _run_tool npm cache verify
+# Older pip exits non-zero when there is nothing to purge.
+_prune_pip() {
+  [ -d "$PIP_CACHE" ] || return 0
+  if ! _prune_pip_files="$(find "$PIP_CACHE" -type f ! -name selfcheck.json)"; then
+    _warn "skipping pip3: cannot read $PIP_CACHE"
+    _failed=1
+    return 0
+  fi
+  [ -n "$_prune_pip_files" ] || return 0
+  _wipe_cache "$PIP_CACHE" pip3 cache purge
+}
+
+_prune_tool_caches() {
+  _wipe_cache "$NPM_CACHE" npm cache clean --force
+  _wipe_cache "$UV_CACHE" uv cache clean
+  _wipe_cache "$GO_CACHE" go clean -cache
+  _prune_pip
+  _wipe_cache "$PRE_COMMIT_CACHE" pre-commit gc
+}
+
+_prune_sandbox_caches() {
+  _wipe_cache "$SANDBOX_CACHE_DIR/npm-cache" npm cache clean --force --cache "$SANDBOX_CACHE_DIR/npm-cache"
+  _wipe_cache "$SANDBOX_CACHE_DIR/uv-cache" uv cache clean --cache-dir "$SANDBOX_CACHE_DIR/uv-cache"
+}
+
+_prune_esphome() {
+  [ -d "$ESPHOME_CACHE" ] || return 0
+  _remove_path "$ESPHOME_CACHE"
+  _report_step "esphome"
 }
 
 _docker_endpoint() {
@@ -244,7 +301,7 @@ _prune_terraform() {
 
 _is_stale() {
   _is_stale_path="$1"
-  _is_stale_recent="$(find "$_is_stale_path" -mtime "-$CLAUDE_TMP_MAX_AGE_DAYS" -print 2>/dev/null)" || return 1
+  _is_stale_recent="$(find "$_is_stale_path" -mtime "-$STALE_MAX_AGE_DAYS" -print 2>/dev/null)" || return 1
   [ -z "$_is_stale_recent" ]
 }
 
@@ -255,6 +312,14 @@ _prune_if_stale() {
   fi
 }
 
+_prune_stale_children() {
+  _prune_stale_children_dir="$1"
+  for _prune_stale_children_path in "$_prune_stale_children_dir"/* "$_prune_stale_children_dir"/.[!.]*; do
+    [ -e "$_prune_stale_children_path" ] || [ -L "$_prune_stale_children_path" ] || continue
+    _prune_if_stale "$_prune_stale_children_path"
+  done
+}
+
 _is_claude_internal() {
   _is_claude_internal_name="$1"
   for _is_claude_internal_entry in $CLAUDE_TMP_INTERNAL_ENTRIES; do
@@ -263,22 +328,13 @@ _is_claude_internal() {
   return 1
 }
 
-_is_project_dir() {
-  _is_project_dir_path="$1"
-  [ -d "$_is_project_dir_path" ] && [ ! -L "$_is_project_dir_path" ] || return 1
-  case "$(basename "$_is_project_dir_path")" in
-    -*) return 0 ;;
+_is_session_container() {
+  _is_session_container_path="$1"
+  [ -d "$_is_session_container_path" ] && [ ! -L "$_is_session_container_path" ] || return 1
+  case "$(basename "$_is_session_container_path")" in
+    -* | s) return 0 ;;
     *) return 1 ;;
   esac
-}
-
-_prune_claude_project() {
-  _prune_claude_project_dir="$1"
-  for _prune_claude_project_session in "$_prune_claude_project_dir"/* "$_prune_claude_project_dir"/.[!.]*; do
-    [ -e "$_prune_claude_project_session" ] || [ -L "$_prune_claude_project_session" ] || continue
-    _prune_if_stale "$_prune_claude_project_session"
-  done
-  [ "$_dry_run" -eq 1 ] || rmdir "$_prune_claude_project_dir" 2>/dev/null || true
 }
 
 _prune_claude_tmp() {
@@ -291,13 +347,164 @@ _prune_claude_tmp() {
     if _is_claude_internal "$(basename "$_prune_claude_tmp_entry")"; then
       continue
     fi
-    if _is_project_dir "$_prune_claude_tmp_entry"; then
-      _prune_claude_project "$_prune_claude_tmp_entry"
+    if _is_session_container "$_prune_claude_tmp_entry"; then
+      _prune_stale_children "$_prune_claude_tmp_entry"
+      [ "$_dry_run" -eq 1 ] || rmdir "$_prune_claude_tmp_entry" 2>/dev/null || true
     else
       _prune_if_stale "$_prune_claude_tmp_entry"
     fi
   done
   _report_step "claude tmp"
+}
+
+_has_snapshots() {
+  for _has_snapshots_dir in "$1"/snapshots/*/; do
+    [ ! -d "$_has_snapshots_dir" ] || return 0
+  done
+  return 1
+}
+
+_hf_kept_snapshots() {
+  _hf_kept_snapshots_repo="$1"
+  _hf_kept_snapshots_newest="$(ls -td "$_hf_kept_snapshots_repo"/snapshots/*/)" || return 1
+  _hf_kept_snapshots_newest="${_hf_kept_snapshots_newest%%"$NEWLINE"*}"
+  _hf_kept_snapshots_newest="${_hf_kept_snapshots_newest%/}"
+  printf '%s\n' "${_hf_kept_snapshots_newest##*/}"
+  [ -d "$_hf_kept_snapshots_repo/refs" ] || return 0
+  find "$_hf_kept_snapshots_repo/refs" -type f -exec awk '{ print $1 }' {} +
+}
+
+_hf_linked_blobs() {
+  _hf_linked_blobs_repo="$1"
+  _hf_linked_blobs_kept="$2"
+  while IFS= read -r _hf_linked_blobs_name; do
+    [ -n "$_hf_linked_blobs_name" ] || continue
+    [ -d "$_hf_linked_blobs_repo/snapshots/$_hf_linked_blobs_name" ] || continue
+    _hf_linked_blobs_links="$(find "$_hf_linked_blobs_repo/snapshots/$_hf_linked_blobs_name" -type l)" || return 1
+    while IFS= read -r _hf_linked_blobs_link; do
+      [ -n "$_hf_linked_blobs_link" ] || continue
+      _hf_linked_blobs_target="$(readlink "$_hf_linked_blobs_link")" || return 1
+      printf '%s\n' "${_hf_linked_blobs_target##*/}"
+    done <<EOF
+$_hf_linked_blobs_links
+EOF
+  done <<EOF
+$_hf_linked_blobs_kept
+EOF
+}
+
+_remove_hf_snapshots() {
+  _remove_hf_snapshots_repo="$1"
+  _remove_hf_snapshots_kept="$2"
+  for _remove_hf_snapshots_dir in "$_remove_hf_snapshots_repo"/snapshots/*/; do
+    _remove_hf_snapshots_dir="${_remove_hf_snapshots_dir%/}"
+    [ -d "$_remove_hf_snapshots_dir" ] && [ ! -L "$_remove_hf_snapshots_dir" ] || continue
+    case "$NEWLINE$_remove_hf_snapshots_kept$NEWLINE" in
+      *"$NEWLINE${_remove_hf_snapshots_dir##*/}$NEWLINE"*) continue ;;
+    esac
+    _remove_path "$_remove_hf_snapshots_dir"
+  done
+}
+
+# A recent unlinked blob may belong to a download in progress.
+_remove_hf_blobs() {
+  _remove_hf_blobs_repo="$1"
+  _remove_hf_blobs_linked="$2"
+  [ -d "$_remove_hf_blobs_repo/blobs" ] || return 0
+  if ! _remove_hf_blobs_old="$(find "$_remove_hf_blobs_repo/blobs" -type f -mmin "+$HF_BLOB_MIN_AGE_MINUTES")"; then
+    _warn "cannot read $_remove_hf_blobs_repo/blobs"
+    _failed=1
+    return 0
+  fi
+  while IFS= read -r _remove_hf_blobs_blob; do
+    [ -n "$_remove_hf_blobs_blob" ] || continue
+    case "$NEWLINE$_remove_hf_blobs_linked$NEWLINE" in
+      *"$NEWLINE${_remove_hf_blobs_blob##*/}$NEWLINE"*) continue ;;
+    esac
+    _remove_path "$_remove_hf_blobs_blob"
+  done <<EOF
+$_remove_hf_blobs_old
+EOF
+}
+
+_prune_hf_repo() {
+  _prune_hf_repo_dir="$1"
+  _has_snapshots "$_prune_hf_repo_dir" || return 0
+  if ! _prune_hf_repo_kept="$(_hf_kept_snapshots "$_prune_hf_repo_dir")" ||
+    ! _prune_hf_repo_linked="$(_hf_linked_blobs "$_prune_hf_repo_dir" "$_prune_hf_repo_kept")"; then
+    _warn "skipping huggingface repo: cannot read $_prune_hf_repo_dir"
+    _failed=1
+    return 0
+  fi
+  _remove_hf_snapshots "$_prune_hf_repo_dir" "$_prune_hf_repo_kept"
+  _remove_hf_blobs "$_prune_hf_repo_dir" "$_prune_hf_repo_linked"
+}
+
+_prune_huggingface() {
+  if [ ! -d "$HF_CACHE" ]; then
+    _warn "skipping huggingface: $HF_CACHE not found"
+    return 0
+  fi
+  for _prune_huggingface_repo in "${HF_CACHE%/}"/*; do
+    [ -d "$_prune_huggingface_repo" ] && [ ! -L "$_prune_huggingface_repo" ] || continue
+    _prune_hf_repo "$_prune_huggingface_repo"
+  done
+  _report_step "huggingface"
+}
+
+_prune_obsolete_extensions() {
+  _prune_obsolete_extensions_file="$VSCODE_EXTENSIONS_DIR/.obsolete"
+  [ -e "$_prune_obsolete_extensions_file" ] || return 0
+  _have_tool jq || return 0
+  # jq accepts an empty file, so test for one separately.
+  if [ ! -s "$_prune_obsolete_extensions_file" ] ||
+    ! _prune_obsolete_extensions_names="$(jq -r 'keys[]' "$_prune_obsolete_extensions_file")"; then
+    _warn "cannot read $_prune_obsolete_extensions_file"
+    return 0
+  fi
+  while IFS= read -r _prune_obsolete_extensions_name; do
+    case "$_prune_obsolete_extensions_name" in
+      '' | . | .. | */*) continue ;;
+    esac
+    [ -d "$VSCODE_EXTENSIONS_DIR/$_prune_obsolete_extensions_name" ] || continue
+    _remove_path "$VSCODE_EXTENSIONS_DIR/$_prune_obsolete_extensions_name"
+  done <<EOF
+$_prune_obsolete_extensions_names
+EOF
+}
+
+_prune_vscode() {
+  _prune_obsolete_extensions
+  _prune_stale_children "$VSCODE_DATA_DIR/CachedExtensionVSIXs"
+  _prune_stale_children "$VSCODE_DATA_DIR/logs"
+  _report_step "vscode"
+}
+
+_fail_disk_check() {
+  _warn "cannot read disk usage of $DATA_VOLUME"
+  _failed=1
+}
+
+_notify_disk_full() {
+  _have_tool osascript || return 0
+  _run_tool osascript -e "display notification \"Data volume is $1% full\" with title \"prune-caches\""
+}
+
+_check_disk() {
+  if ! _check_disk_usage="$(df -h "$DATA_VOLUME")"; then
+    _fail_disk_check
+    return 0
+  fi
+  printf '%s\n' "$_check_disk_usage"
+  _check_disk_percent="$(printf '%s\n' "$_check_disk_usage" | awk 'NR == 2 { sub(/%$/, "", $5); print $5 }')"
+  case "$_check_disk_percent" in
+    '' | *[!0-9]*)
+      _fail_disk_check
+      return 0
+      ;;
+  esac
+  [ "$_check_disk_percent" -ge "$DISK_WARN_PERCENT" ] || return 0
+  _notify_disk_full "$_check_disk_percent"
 }
 
 # shellcheck source=lib/launch-agent.sh
@@ -319,8 +526,6 @@ _agent_plist_content() {
   </array>
   <key>StartCalendarInterval</key>
   <dict>
-    <key>Weekday</key>
-    <integer>0</integer>
     <key>Hour</key>
     <integer>10</integer>
     <key>Minute</key>
@@ -370,11 +575,15 @@ main() {
   fi
 
   _prune_brew
-  _prune_uv
-  _prune_npm
+  _prune_tool_caches
+  _prune_sandbox_caches
+  _prune_esphome
   _prune_docker
   _prune_terraform
   _prune_claude_tmp
+  _prune_huggingface
+  _prune_vscode
+  _check_disk
 
   exit "$_failed"
 }

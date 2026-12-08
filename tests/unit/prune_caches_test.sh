@@ -30,13 +30,75 @@ fi
 if [ "$(basename "$0")" = "plutil" ]; then
   exit "${MOCK_PLUTIL_EXIT:-0}"
 fi
+if [ "$(basename "$0")" = "${MOCK_FAIL_TOOL:-}" ]; then
+  exit 1
+fi
 exit 0
 MOCK
   chmod +x "$_create_mock_tool_dir/$_create_mock_tool_name"
 }
 
+_create_mock_df() {
+  cat <<'MOCK' >"$1/df"
+#!/bin/sh
+set -eu
+[ "${MOCK_DF_EXIT:-0}" -eq 0 ] || exit "$MOCK_DF_EXIT"
+printf 'Filesystem Size Used Avail Capacity iused ifree %%iused Mounted on\n'
+printf '/dev/disk3s5 228Gi 100Gi 100Gi %s%% 1 2 1%% /System/Volumes/Data\n' "${MOCK_DF_PERCENT:-50}"
+MOCK
+  chmod +x "$1/df"
+}
+
 _age() {
   find "$1" -exec touch -h -t "$OLD_STAMP" {} +
+}
+
+_age_days() {
+  _age_days_stamp="$(date -v-"$2"d +%Y%m%d%H%M 2>/dev/null || date -d "$2 days ago" +%Y%m%d%H%M)"
+  find "$1" -exec touch -h -t "$_age_days_stamp" {} +
+}
+
+_make_caches() {
+  mkdir -p "$HOME/.npm" "$HOME/.cache/uv" "$HOME/.cache/pre-commit" \
+    "$HOME/Library/Caches/go-build" "$HOME/Library/Caches/pip/http" \
+    "$PRUNE_SANDBOX_CACHE_DIR/npm-cache" "$PRUNE_SANDBOX_CACHE_DIR/uv-cache"
+  : > "$HOME/Library/Caches/pip/http/entry"
+}
+
+_make_snapshot_link() {
+  _make_snapshot_link_repo="$1"
+  _make_snapshot_link_path="$2"
+  _make_snapshot_link_target="$3"
+  mkdir -p "$(dirname "$_make_snapshot_link_repo/snapshots/$_make_snapshot_link_path")" "$_make_snapshot_link_repo/blobs"
+  : > "$_make_snapshot_link_repo/blobs/${_make_snapshot_link_target##*/}"
+  ln -s "$_make_snapshot_link_target" "$_make_snapshot_link_repo/snapshots/$_make_snapshot_link_path"
+}
+
+_make_hf_repo() {
+  _make_hf_repo_dir="$HOME/.cache/huggingface/hub/models--org--name"
+  _make_snapshot_link "$_make_hf_repo_dir" superseded/file ../../blobs/superseded-blob
+  _make_snapshot_link "$_make_hf_repo_dir" newest/file ../../blobs/newest-blob
+  _make_snapshot_link "$_make_hf_repo_dir" newest/a/b/deep ../../../../blobs/nested-blob
+  _make_snapshot_link "$_make_hf_repo_dir" main-ref/file ../../blobs/main-blob
+  _make_snapshot_link "$_make_hf_repo_dir" pr-ref/file ../../blobs/pr-blob
+  mkdir -p "$_make_hf_repo_dir/refs/pr"
+  printf 'main-ref' > "$_make_hf_repo_dir/refs/main"
+  printf 'pr-ref' > "$_make_hf_repo_dir/refs/pr/1"
+  : > "$_make_hf_repo_dir/blobs/orphan-blob"
+  : > "$_make_hf_repo_dir/blobs/partial.incomplete"
+  _age "$_make_hf_repo_dir"
+  touch -t 202101010000 "$_make_hf_repo_dir/snapshots/newest"
+  : > "$_make_hf_repo_dir/blobs/downloading-blob"
+}
+
+_make_vscode() {
+  mkdir -p "$HOME/.vscode/extensions/old.one-1" "$HOME/.vscode/extensions/old.two-1" "$HOME/.vscode/extensions/kept-1"
+  printf '%s\n' '{"old.one-1":true,"old.two-1":true,"gone-1":true,"":true,".":true,"..":true,"kept-1/../kept-1":true}' \
+    > "$HOME/.vscode/extensions/.obsolete"
+  for _make_vscode_dir in logs CachedExtensionVSIXs; do
+    mkdir -p "$HOME/Library/Application Support/Code/$_make_vscode_dir/stale" "$HOME/Library/Application Support/Code/$_make_vscode_dir/fresh"
+    _age_days "$HOME/Library/Application Support/Code/$_make_vscode_dir/stale" 3
+  done
 }
 
 _make_provider() {
@@ -65,17 +127,23 @@ setup() {
   export MOCK_DOCKER_INFO_EXIT=0
   export MOCK_DOCKER_CONTEXT_HOST="unix:///var/run/docker.sock"
   unset DOCKER_HOST
+  unset HF_HUB_CACHE npm_config_cache UV_CACHE_DIR GOCACHE PIP_CACHE_DIR PRE_COMMIT_HOME XDG_CACHE_HOME
+  export MOCK_FAIL_TOOL=""
+  export MOCK_DF_EXIT=0
+  export MOCK_DF_PERCENT=50
   export MOCK_BOOTOUT_EXIT=0
   export MOCK_PLUTIL_EXIT=0
   export HOME="$TEST_TMP/home"
   export TF_PLUGIN_CACHE_DIR="$TEST_TMP/plugin-cache"
   export PRUNE_SRC_DIRS="$TEST_TMP/src"
   export PRUNE_CLAUDE_TMP_DIR="$TEST_TMP/claude"
+  export PRUNE_SANDBOX_CACHE_DIR="$TEST_TMP/sandbox"
   mkdir -p "$HOME" "$TF_PLUGIN_CACHE_DIR" "$PRUNE_SRC_DIRS" "$PRUNE_CLAUDE_TMP_DIR" "$TEST_TMP/bin"
   : > "$TOOL_LOG"
 
   create_mock_uname "$TEST_TMP/bin"
-  for _setup_tool in brew uv npm docker launchctl plutil; do
+  _create_mock_df "$TEST_TMP/bin"
+  for _setup_tool in brew uv npm go pip3 pre-commit docker launchctl plutil osascript; do
     _create_mock_tool "$TEST_TMP/bin" "$_setup_tool"
   done
 
@@ -117,12 +185,18 @@ test_non_darwin_os() {
 
 test_runs_tool_prunes() {
   setup
+  _make_caches
   run_capture "$REPO_DIR/macos/prune-caches.sh"
   assert_status "exits 0" 0 "$RUN_STATUS"
   _test_log="$(cat "$TOOL_LOG")"
-  assert_contains "runs brew cleanup" "$_test_log" "brew cleanup --prune=all"
-  assert_contains "runs uv cache prune" "$_test_log" "uv cache prune"
-  assert_contains "runs npm cache verify" "$_test_log" "npm cache verify"
+  assert_eq "runs cache commands in order" "brew cleanup --prune=all
+npm cache clean --force
+uv cache clean
+go clean -cache
+pip3 cache purge
+pre-commit gc
+npm cache clean --force --cache $PRUNE_SANDBOX_CACHE_DIR/npm-cache
+uv cache clean --cache-dir $PRUNE_SANDBOX_CACHE_DIR/uv-cache" "$(grep -E '^(brew|npm|uv|go|pip3|pre-commit) ' "$TOOL_LOG")"
   assert_contains "runs docker image prune" "$_test_log" "docker image prune -a -f --filter until=168h"
   assert_eq "prunes anonymous volumes only" "docker volume prune -f" "$(grep '^docker volume' "$TOOL_LOG")"
   assert_contains "runs docker builder prune" "$_test_log" "docker builder prune -f"
@@ -157,16 +231,152 @@ test_docker_remote_daemon_is_skipped() {
   teardown
 }
 
+test_absent_caches_are_skipped_quietly() {
+  setup
+  mkdir -p "$HOME/Library/Caches/pip"
+  : > "$HOME/Library/Caches/pip/selfcheck.json"
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_status "exits 0" 0 "$RUN_STATUS"
+  assert_eq "runs no cache commands" "brew cleanup --prune=all" "$(grep -E '^(brew|npm|uv|go|pip3|pre-commit) ' "$TOOL_LOG")"
+  assert_not_contains "does not report skipped caches" "$RUN_STDOUT" "skipping npm"
+  teardown
+}
+
+test_failed_wipe_fails_the_run() {
+  setup
+  _make_caches
+  MOCK_FAIL_TOOL=pip3
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_status "exits 1" 1 "$RUN_STATUS"
+  assert_contains "reports the failed command" "$RUN_STDOUT" "command failed: pip3 cache purge"
+  assert_contains "runs later steps" "$(cat "$TOOL_LOG")" "pre-commit gc"
+  teardown
+}
+
+test_esphome_cache_is_removed() {
+  setup
+  mkdir -p "$HOME/Library/Caches/esphome/build"
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_status "exits 0" 0 "$RUN_STATUS"
+  assert_eq "removes esphome cache" no "$(_exists "$HOME/Library/Caches/esphome")"
+  teardown
+}
+
+test_huggingface_keeps_ref_and_newest_snapshots() {
+  setup
+  _make_hf_repo
+  _test_repo="$HOME/.cache/huggingface/hub/models--org--name"
+  _test_bare="$HOME/.cache/huggingface/hub/datasets--org--bare"
+  _test_empty="$HOME/.cache/huggingface/hub/datasets--org--empty"
+  mkdir -p "$_test_bare/blobs" "$_test_empty/blobs" "$_test_empty/snapshots"
+  : > "$_test_bare/blobs/blob"
+  : > "$_test_empty/blobs/blob"
+  _age "$_test_bare"
+  _age "$_test_empty"
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_status "exits 0" 0 "$RUN_STATUS"
+  assert_eq "removes superseded snapshot" no "$(_exists "$_test_repo/snapshots/superseded")"
+  assert_eq "keeps newest snapshot" yes "$(_exists "$_test_repo/snapshots/newest/a/b/deep")"
+  assert_eq "keeps main ref snapshot" yes "$(_exists "$_test_repo/snapshots/main-ref")"
+  assert_eq "keeps nested ref snapshot" yes "$(_exists "$_test_repo/snapshots/pr-ref")"
+  for _test_blob in newest-blob nested-blob main-blob pr-blob downloading-blob; do
+    assert_eq "keeps $_test_blob" yes "$(_exists "$_test_repo/blobs/$_test_blob")"
+  done
+  for _test_blob in superseded-blob orphan-blob partial.incomplete; do
+    assert_eq "removes $_test_blob" no "$(_exists "$_test_repo/blobs/$_test_blob")"
+  done
+  assert_eq "leaves a repo without snapshots dir" yes "$(_exists "$_test_bare/blobs/blob")"
+  assert_eq "leaves a repo with no snapshots" yes "$(_exists "$_test_empty/blobs/blob")"
+  teardown
+}
+
+test_huggingface_honours_hub_cache_variable() {
+  setup
+  export HF_HUB_CACHE="$TEST_TMP/hub"
+  _make_snapshot_link "$HF_HUB_CACHE/models--org--name" old/file ../../blobs/old-blob
+  _make_snapshot_link "$HF_HUB_CACHE/models--org--name" new/file ../../blobs/new-blob
+  _age "$HF_HUB_CACHE"
+  touch -t 202101010000 "$HF_HUB_CACHE/models--org--name/snapshots/new"
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_eq "prunes the configured hub" no "$(_exists "$HF_HUB_CACHE/models--org--name/snapshots/old")"
+  assert_eq "keeps its newest snapshot" yes "$(_exists "$HF_HUB_CACHE/models--org--name/snapshots/new")"
+  unset HF_HUB_CACHE
+  teardown
+}
+
+test_vscode_removes_obsolete_and_stale() {
+  setup
+  _make_vscode
+  _test_code="$HOME/Library/Application Support/Code"
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_status "exits 0" 0 "$RUN_STATUS"
+  assert_eq "removes first obsolete extension" no "$(_exists "$HOME/.vscode/extensions/old.one-1")"
+  assert_eq "removes second obsolete extension" no "$(_exists "$HOME/.vscode/extensions/old.two-1")"
+  assert_eq "keeps other extensions" yes "$(_exists "$HOME/.vscode/extensions/kept-1")"
+  assert_eq "keeps the .obsolete file" yes "$(_exists "$HOME/.vscode/extensions/.obsolete")"
+  for _test_dir in logs CachedExtensionVSIXs; do
+    assert_eq "removes stale $_test_dir child" no "$(_exists "$_test_code/$_test_dir/stale")"
+    assert_eq "keeps fresh $_test_dir child" yes "$(_exists "$_test_code/$_test_dir/fresh")"
+  done
+  teardown
+}
+
+test_vscode_bad_obsolete_warns() {
+  setup
+  mkdir -p "$HOME/.vscode/extensions/kept-1"
+  for _test_content in 'not json' ''; do
+    printf '%s' "$_test_content" > "$HOME/.vscode/extensions/.obsolete"
+    run_capture "$REPO_DIR/macos/prune-caches.sh"
+    assert_status "exits 0 on [$_test_content]" 0 "$RUN_STATUS"
+    assert_contains "warns on [$_test_content]" "$RUN_STDOUT" "cannot read $HOME/.vscode/extensions/.obsolete"
+    assert_eq "keeps extensions on [$_test_content]" yes "$(_exists "$HOME/.vscode/extensions/kept-1")"
+  done
+  teardown
+}
+
+test_disk_check_notifies_at_threshold() {
+  setup
+  MOCK_DF_PERCENT=79
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_status "exits 0 below threshold" 0 "$RUN_STATUS"
+  assert_contains "logs disk usage" "$RUN_STDOUT" "/System/Volumes/Data"
+  assert_not_contains "stays silent below threshold" "$(cat "$TOOL_LOG")" "osascript"
+  MOCK_DF_PERCENT=80
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_status "exits 0 at threshold" 0 "$RUN_STATUS"
+  assert_contains "notifies at threshold" "$(cat "$TOOL_LOG")" "osascript -e display notification"
+  : > "$TOOL_LOG"
+  MOCK_DF_PERCENT=95
+  run_capture "$REPO_DIR/macos/prune-caches.sh" --dry-run
+  assert_contains "dry run reports the notification" "$RUN_STDOUT" "would run osascript"
+  assert_not_contains "dry run shows no notification" "$(cat "$TOOL_LOG")" "osascript"
+  teardown
+}
+
+test_disk_check_read_failure_is_an_error() {
+  setup
+  MOCK_DF_EXIT=1
+  run_capture "$REPO_DIR/macos/prune-caches.sh"
+  assert_status "exits 1" 1 "$RUN_STATUS"
+  assert_contains "reports unreadable disk usage" "$RUN_STDOUT" "cannot read disk usage"
+  assert_not_contains "does not notify" "$(cat "$TOOL_LOG")" "osascript"
+  teardown
+}
+
 _make_core_path() {
   mkdir -p "$TEST_TMP/core"
-  for _core_tool in uname id basename dirname du awk find head grep sed rm rmdir mkdir cat sleep sort; do
+  for _core_tool in uname id basename dirname du awk find head grep sed rm rmdir mkdir cat sleep sort ls readlink; do
     ln -sf "$(command -v "$_core_tool")" "$TEST_TMP/core/$_core_tool"
   done
 }
 
 test_missing_tools_are_skipped() {
   setup
-  rm -f "$TEST_TMP/bin/brew" "$TEST_TMP/bin/uv" "$TEST_TMP/bin/npm" "$TEST_TMP/bin/docker"
+  _make_caches
+  _make_vscode
+  for _test_tool in brew uv npm go pip3 pre-commit docker; do
+    rm -f "$TEST_TMP/bin/$_test_tool"
+  done
   _make_core_path
   PATH="$TEST_TMP/bin:$TEST_TMP/core"
   run_capture "$REPO_DIR/macos/prune-caches.sh"
@@ -175,6 +385,11 @@ test_missing_tools_are_skipped() {
   assert_contains "reports uv missing" "$RUN_STDOUT" "skipping uv: not found"
   assert_contains "reports npm missing" "$RUN_STDOUT" "skipping npm: not found"
   assert_contains "reports docker missing" "$RUN_STDOUT" "skipping docker: not found"
+  assert_contains "reports go missing" "$RUN_STDOUT" "skipping go: not found"
+  assert_contains "reports pip3 missing" "$RUN_STDOUT" "skipping pip3: not found"
+  assert_contains "reports pre-commit missing" "$RUN_STDOUT" "skipping pre-commit: not found"
+  assert_contains "reports jq missing" "$RUN_STDOUT" "skipping jq: not found"
+  assert_eq "keeps extensions without jq" yes "$(_exists "$HOME/.vscode/extensions/old.one-1")"
   teardown
 }
 
@@ -252,6 +467,10 @@ test_claude_tmp_prune() {
   _age "$_test_root/plugin-tool-staging"
   _age "$_test_root/-proj/recent-deep"
   : > "$_test_root/-proj/recent-deep/a/b/new"
+  mkdir -p "$_test_root/s/stale/scratchpad" "$_test_root/s/fresh/scratchpad" "$_test_root/three-days" "$_test_root/one-day"
+  _age "$_test_root/s/stale"
+  _age_days "$_test_root/three-days" 3
+  _age_days "$_test_root/one-day" 1
 
   run_capture "$REPO_DIR/macos/prune-caches.sh"
   assert_status "exits 0" 0 "$RUN_STATUS"
@@ -265,6 +484,10 @@ test_claude_tmp_prune() {
   assert_eq "keeps bash-edit-diff" yes "$(_exists "$_test_root/bash-edit-diff/f")"
   assert_eq "keeps plugin-tool-staging" yes "$(_exists "$_test_root/plugin-tool-staging/f")"
   assert_eq "does not follow symlinks" yes "$(_exists "$TEST_TMP/outside/new")"
+  assert_eq "removes stale scratchpad" no "$(_exists "$_test_root/s/stale")"
+  assert_eq "keeps fresh scratchpad" yes "$(_exists "$_test_root/s/fresh")"
+  assert_eq "removes an entry 3 days old" no "$(_exists "$_test_root/three-days")"
+  assert_eq "keeps an entry 1 day old" yes "$(_exists "$_test_root/one-day")"
   teardown
 }
 
@@ -278,7 +501,12 @@ test_dry_run_changes_nothing() {
   : > "$PRUNE_CLAUDE_TMP_DIR/loose-old"
   _age "$PRUNE_CLAUDE_TMP_DIR/-proj/stale"
   _age "$PRUNE_CLAUDE_TMP_DIR/loose-old"
-  _test_before="$(find "$TF_PLUGIN_CACHE_DIR" "$PRUNE_CLAUDE_TMP_DIR" | sort)"
+  mkdir -p "$PRUNE_CLAUDE_TMP_DIR/s/stale" "$HOME/Library/Caches/esphome"
+  _age "$PRUNE_CLAUDE_TMP_DIR/s/stale"
+  _make_caches
+  _make_hf_repo
+  _make_vscode
+  _test_before="$(find "$TF_PLUGIN_CACHE_DIR" "$PRUNE_CLAUDE_TMP_DIR" "$HOME" "$PRUNE_SANDBOX_CACHE_DIR" | sort)"
 
   run_capture "$REPO_DIR/macos/prune-caches.sh" --dry-run
   assert_status "exits 0" 0 "$RUN_STATUS"
@@ -287,7 +515,12 @@ test_dry_run_changes_nothing() {
   assert_contains "reports stale session" "$RUN_STDOUT" "would remove $PRUNE_CLAUDE_TMP_DIR/-proj/stale"
   assert_contains "reports stale loose file" "$RUN_STDOUT" "would remove $PRUNE_CLAUDE_TMP_DIR/loose-old"
   assert_contains "reports tool commands" "$RUN_STDOUT" "would run brew cleanup --prune=all"
-  assert_eq "tree unchanged" "$_test_before" "$(find "$TF_PLUGIN_CACHE_DIR" "$PRUNE_CLAUDE_TMP_DIR" | sort)"
+  assert_contains "reports stale scratchpad" "$RUN_STDOUT" "would remove $PRUNE_CLAUDE_TMP_DIR/s/stale"
+  assert_contains "reports esphome cache" "$RUN_STDOUT" "would remove $HOME/Library/Caches/esphome"
+  assert_contains "reports superseded snapshot" "$RUN_STDOUT" "would remove $HOME/.cache/huggingface/hub/models--org--name/snapshots/superseded"
+  assert_contains "reports orphaned blob" "$RUN_STDOUT" "would remove $HOME/.cache/huggingface/hub/models--org--name/blobs/superseded-blob"
+  assert_contains "reports obsolete extension" "$RUN_STDOUT" "would remove $HOME/.vscode/extensions/old.one-1"
+  assert_eq "tree unchanged" "$_test_before" "$(find "$TF_PLUGIN_CACHE_DIR" "$PRUNE_CLAUDE_TMP_DIR" "$HOME" "$PRUNE_SANDBOX_CACHE_DIR" | sort)"
   assert_eq "runs only the read-only docker probes" "docker context inspect --format {{.Endpoints.docker.Host}}
 docker info" "$(cat "$TOOL_LOG")"
   teardown
@@ -302,8 +535,7 @@ test_install_agent_writes_plist_and_loads() {
   _test_script="$(cd "$REPO_DIR/macos" && pwd -P)/prune-caches.sh"
   assert_contains "has label" "$_test_content" "<string>local.workstation-scripts.prune-caches</string>"
   assert_contains "has absolute script path" "$_test_content" "<string>$_test_script</string>"
-  assert_contains "runs on Sunday" "$_test_content" "<key>Weekday</key>
-    <integer>0</integer>"
+  assert_not_contains "runs daily" "$_test_content" "<key>Weekday</key>"
   assert_contains "runs at 10:00" "$_test_content" "<key>Hour</key>
     <integer>10</integer>
     <key>Minute</key>
@@ -367,6 +599,15 @@ main() {
   test_help_and_invalid_option
   test_non_darwin_os
   test_runs_tool_prunes
+  test_absent_caches_are_skipped_quietly
+  test_failed_wipe_fails_the_run
+  test_esphome_cache_is_removed
+  test_huggingface_keeps_ref_and_newest_snapshots
+  test_huggingface_honours_hub_cache_variable
+  test_vscode_removes_obsolete_and_stale
+  test_vscode_bad_obsolete_warns
+  test_disk_check_notifies_at_threshold
+  test_disk_check_read_failure_is_an_error
   test_docker_daemon_unreachable_is_skipped
   test_docker_remote_daemon_is_skipped
   test_missing_tools_are_skipped
