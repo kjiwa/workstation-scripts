@@ -4,8 +4,8 @@ POSIX shell utilities for workstation administration and configuration.
 
 ## Scripts
 
-Run the scripts from a checkout: they source `macos/lib/` relative to their own path, so a copy or a symlink to a
-script does not run.
+Run the `macos/` scripts from a checkout: they source `macos/lib/` relative to their own path, so a copy or a symlink
+to a script does not run. `linux/kdbx-drive.sh` is self-contained and runs from anywhere.
 
 ### macos/mount-smb.sh
 
@@ -182,6 +182,108 @@ macos/wifi-roam-log.sh
 # Install the LaunchAgent
 macos/wifi-roam-log.sh --install-agent
 ```
+
+### linux/kdbx-drive.sh
+
+Prepares Ubuntu to sync a KeePass database with Google Drive through KeePassXC's Remote Sync and rclone. The
+[procedure](#keepass-database-on-google-drive-from-linux) shows where each phase fits.
+
+```sh
+sh kdbx-drive.sh [-h|--help] <install|connect>
+```
+
+Phases:
+- `install`: Install KeePassXC 2.8.0 or later from `ppa:phoerious/keepassxc`, and the rclone release package that the
+  script pins, after checking its signature against the pinned rclone key and its SHA-256 against the signed list.
+- `connect`: Prompt for a Google OAuth client ID and secret (the secret is not echoed), open the browser for consent,
+  and create the rclone remote `kdbx-file`.
+
+Options:
+- `-h`, `--help`: Show usage.
+
+Behavior:
+- `install` uses `sudo` for `apt-get` and `add-apt-repository`, and installs nothing from a download that fails
+  verification.
+- `connect` requests only the `drive.file` scope: rclone sees the files it uploaded and nothing else in the Drive.
+- `connect` never replaces an existing `kdbx-file` remote. If that remote cannot list Drive, `connect` fails and
+  prints the command that deletes it.
+- Requires Ubuntu on amd64.
+
+Examples:
+
+```sh
+# Install KeePassXC and rclone
+sh kdbx-drive.sh install
+
+# Authorize rclone for Google Drive
+sh kdbx-drive.sh connect
+```
+
+## KeePass database on Google Drive from Linux
+
+Linux has no Google Drive client, so each Linux machine keeps a local copy of the database, and KeePassXC's Remote Sync
+merges it with the copy on Drive through rclone. Other devices open the Drive file with Google's own clients.
+
+### Once per Google account: create the OAuth client
+
+A Personal mode client works only for the account that created it, including an account in Advanced Protection.
+
+1. Open <https://console.cloud.google.com/auth/overview/personal>.
+2. Choose **Create a new project**.
+3. Choose the application type **Desktop app**, leave the AI agent box unticked, accept the terms, and continue.
+4. Keep the dialog with the client ID and secret open: the secret cannot be shown again. Save both in an entry of the
+   KeePass database.
+5. Open <https://console.cloud.google.com/apis/library/drive.googleapis.com>, select the new project, and click
+   **Enable**.
+6. If the project's left panel offers **Data Access**, add the scope `https://www.googleapis.com/auth/drive.file` there
+   and no other.
+
+### First machine: put the database on Drive
+
+rclone sees only files it uploaded, so it uploads the database once, as a new Drive file. Replace `<name>` with the
+database's file name, which must not contain spaces.
+
+1. Run `install` and `connect`.
+2. Upload the database:
+
+   ```sh
+   rclone copyto ~/KeePass/<name>.kdbx kdbx-file:keepass/<name>.kdbx
+   ```
+
+3. In KeePassXC, open the local database and choose **Database > Database Settings... > Remote**. Name the entry
+   `drive`, enter these commands, test, and save:
+
+   - Download:
+
+     ```sh
+     /usr/bin/rclone copyto kdbx-file:keepass/<name>.kdbx {TEMP_DATABASE}
+     ```
+
+   - Upload:
+
+     ```sh
+     /usr/bin/rclone copyto {TEMP_DATABASE} kdbx-file:keepass/<name>.kdbx
+     ```
+
+4. Point every other device at the new file, `My Drive/keepass/<name>.kdbx`.
+
+KeePassXC runs these commands without a shell, so `~`, `$HOME`, and pipes do not work in them.
+
+### Each later machine
+
+1. In a browser, download
+   [`kdbx-drive.sh`](https://github.com/kjiwa/workstation-scripts/blob/main/linux/kdbx-drive.sh) from GitHub and the
+   database from Google Drive.
+2. Run `sh ~/Downloads/kdbx-drive.sh install`.
+3. Open the database in KeePassXC and run `sh ~/Downloads/kdbx-drive.sh connect`, copying the client ID and secret
+   from their entry.
+4. Choose **Database > Remote Sync... > drive**. The Remote Sync settings are stored in the database, so there is
+   nothing to enter.
+
+### Daily use
+
+- On Linux, save, then choose **Database > Remote Sync... > drive**. It does not run on its own.
+- In KeePassDX, when it warns that the file changed elsewhere, choose **Merge** before saving.
 
 ## Development
 
