@@ -7,8 +7,10 @@ readonly KEEPASSXC_PPA="ppa:phoerious/keepassxc"
 readonly KEEPASSXC_MIN="2.8.0"
 readonly RCLONE_TAG="v1.76.1"
 readonly RCLONE_FINGERPRINT="FBF737ECE9F8AB18604BD2AC93935E02FF3B54FA"
-# Remote Sync settings stored inside the database name this remote.
+# The Remote Sync commands that each machine enters in KeePassXC name this remote.
 readonly REMOTE="kdbx-file"
+readonly REMOTE_DATABASE="keepass/Database.kdbx"
+readonly SYNC_NAME="Google Drive"
 readonly RCLONE_DEB="rclone-$RCLONE_TAG-linux-amd64.deb"
 readonly RCLONE_URL="https://github.com/rclone/rclone/releases/download/$RCLONE_TAG"
 readonly RCLONE_KEYS_URL="https://raw.githubusercontent.com/rclone/rclone/$RCLONE_TAG/docs/content/KEYS"
@@ -18,7 +20,7 @@ DOWNLOAD_DIR=""
 
 _usage() {
   cat <<EOF
-Usage: $PROGRAM [-h|--help] <install|connect>
+Usage: $PROGRAM [-h|--help] <install|connect|fetch>
 
 Prepare Ubuntu to sync a KeePass database with Google Drive.
 
@@ -28,6 +30,9 @@ Phases, in order:
               signed release. amd64 only; asks for your sudo password.
   connect     Authorize rclone for Google Drive as the remote
               $REMOTE, with your own OAuth client ID and secret.
+  fetch       Download $REMOTE_DATABASE to ~/opt/keepass/ unless a copy is
+              there, then print the Remote Sync settings to enter in
+              KeePassXC by hand.
 
 Options:
   -h, --help  Show this help message and exit.
@@ -35,6 +40,7 @@ Options:
 Examples:
   sh $PROGRAM install
   sh $PROGRAM connect
+  sh $PROGRAM fetch
 EOF
 }
 
@@ -226,8 +232,7 @@ EOF
 }
 
 _print_next_step() {
-  printf '\nNext: open the database in KeePassXC, then choose\n'
-  printf 'Database > Remote Sync... > drive.\n'
+  printf '\nNext: sh %s fetch\n' "$0"
 }
 
 # Being offline looks like an expired token, so an existing remote is never
@@ -265,6 +270,45 @@ _phase_connect() {
   _print_next_step
 }
 
+# _fetch_database FILE: never replaces a copy that may hold unsynced edits.
+_fetch_database() {
+  if [ -e "$1" ]; then
+    printf '\n%s exists and is kept.\n' "$1"
+    return 0
+  fi
+  mkdir -p "${1%/*}" || _die "could not create ${1%/*}"
+  rclone copyto "$REMOTE:$REMOTE_DATABASE" "$1" ||
+    _die "download failed: $REMOTE:$REMOTE_DATABASE"
+  printf '\nDownloaded %s\n' "$1"
+}
+
+# _print_remote_settings FILE: KeePassXC keeps these settings in the local
+# database only, and keepassxc-cli cannot set them.
+_print_remote_settings() {
+  _prs_rclone=$(command -v rclone)
+  cat <<EOF
+
+Open $1 in KeePassXC, then enter these once:
+  Database > Database Settings... > Remote
+  Name: $SYNC_NAME
+  Download command:
+    $_prs_rclone copyto $REMOTE:$REMOTE_DATABASE {TEMP_DATABASE}
+  Upload command:
+    $_prs_rclone copyto {TEMP_DATABASE} $REMOTE:$REMOTE_DATABASE
+Then choose Test, Save, OK.
+
+To sync: Database > Remote Sync... > $SYNC_NAME
+EOF
+}
+
+_phase_fetch() {
+  _require_tools grep mkdir rclone
+  _remote_configured || _die "remote $REMOTE is not set up; run: sh $0 connect"
+  _phase_fetch_file="$HOME/opt/keepass/${REMOTE_DATABASE##*/}"
+  _fetch_database "$_phase_fetch_file"
+  _print_remote_settings "$_phase_fetch_file"
+}
+
 main() {
   if [ "$#" -ne 1 ]; then
     _usage >&2
@@ -280,6 +324,7 @@ main() {
       _set_traps
       _phase_connect
       ;;
+    fetch) _phase_fetch ;;
     *)
       _usage >&2
       exit 2

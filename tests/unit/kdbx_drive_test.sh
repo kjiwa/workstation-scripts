@@ -118,6 +118,10 @@ case "$1" in
   lsf)
     [ -f "$TEST_TMP/remote" ] || exit 1
     ;;
+  copyto)
+    [ "${MOCK_COPY_EXIT:-0}" -eq 0 ] || exit "$MOCK_COPY_EXIT"
+    printf 'stub database\n' > "$3"
+    ;;
   config)
     case "$2" in
       create)
@@ -164,7 +168,9 @@ setup() {
   export MOCK_SHA="goodhash"
   export MOCK_KEEPASSXC="keepassxc-cli 2.8.0"
   export MOCK_CONSENT_EXIT=0
+  export MOCK_COPY_EXIT=0
   export HOME="$TEST_TMP/home"
+  LOCAL_DATABASE="$HOME/opt/keepass/Database.kdbx"
   mkdir -p "$HOME" "$TEST_TMP/tmp"
   : > "$TEST_TMP/calls"
   : > "$TEST_TMP/stdin"
@@ -200,6 +206,7 @@ test_help() {
     _run "$_test_help_flag"
     assert_status "exits 0 on $_test_help_flag" 0 "$RUN_STATUS"
     assert_contains "shows usage on $_test_help_flag" "$RUN_STDOUT" "Usage: kdbx-drive.sh"
+    assert_contains "lists fetch on $_test_help_flag" "$RUN_STDOUT" "fetch"
   done
   teardown
 }
@@ -300,7 +307,7 @@ test_connect_ok() {
   assert_status "connect exits 0" 0 "$RUN_STATUS"
   assert_contains "creates the remote with drive.file" "$CALLS" "config create kdbx-file drive scope=drive.file client_id=client-id-123 client_secret=$SECRET --no-output"
   assert_not_contains "deletes no remote when none exists" "$CALLS" "config delete"
-  assert_contains "prints the next step" "$RUN_STDOUT" "Remote Sync"
+  assert_contains "prints the next step" "$RUN_STDOUT" "Next: sh $SCRIPT fetch"
   assert_not_contains "keeps the secret off stdout" "$RUN_STDOUT" "$SECRET"
   assert_not_contains "keeps the secret off stderr" "$RUN_STDERR" "$SECRET"
   teardown
@@ -370,6 +377,56 @@ test_connect_trims_pasted_input() {
   teardown
 }
 
+test_fetch_ok() {
+  setup
+  : >"$TEST_TMP/remote"
+  _run fetch
+  assert_status "fetch exits 0" 0 "$RUN_STATUS"
+  assert_contains "downloads the database" "$CALLS" "rclone copyto kdbx-file:keepass/Database.kdbx $LOCAL_DATABASE"
+  assert_eq "writes the local copy" "stub database" "$(cat "$LOCAL_DATABASE")"
+  assert_contains "prints the local path" "$RUN_STDOUT" "$LOCAL_DATABASE"
+  assert_contains "prints the menu path" "$RUN_STDOUT" "Database > Database Settings... > Remote"
+  assert_contains "prints the entry name" "$RUN_STDOUT" "Google Drive"
+  assert_contains "prints the download command" "$RUN_STDOUT" "$TEST_TMP/bin/rclone copyto kdbx-file:keepass/Database.kdbx {TEMP_DATABASE}"
+  assert_contains "prints the upload command" "$RUN_STDOUT" "$TEST_TMP/bin/rclone copyto {TEMP_DATABASE} kdbx-file:keepass/Database.kdbx"
+  teardown
+}
+
+test_fetch_keeps_local_copy() {
+  setup
+  : >"$TEST_TMP/remote"
+  mkdir -p "$HOME/opt/keepass"
+  printf 'unsynced edits\n' >"$LOCAL_DATABASE"
+  _run fetch
+  assert_status "fetch exits 0 with a local copy" 0 "$RUN_STATUS"
+  assert_not_contains "downloads nothing over a local copy" "$CALLS" "copyto"
+  assert_eq "leaves the local copy unchanged" "unsynced edits" "$(cat "$LOCAL_DATABASE")"
+  assert_contains "says it kept the copy" "$RUN_STDOUT" "kept"
+  assert_contains "still prints the download command" "$RUN_STDOUT" "$TEST_TMP/bin/rclone copyto kdbx-file:keepass/Database.kdbx {TEMP_DATABASE}"
+  assert_contains "still prints the upload command" "$RUN_STDOUT" "$TEST_TMP/bin/rclone copyto {TEMP_DATABASE} kdbx-file:keepass/Database.kdbx"
+  teardown
+}
+
+test_fetch_download_fails() {
+  setup
+  : >"$TEST_TMP/remote"
+  MOCK_COPY_EXIT=1
+  _run fetch
+  _assert_failed "fails when the download fails"
+  assert_contains "reports the download failure" "$RUN_STDERR" "download failed"
+  assert_not_contains "prints no settings after a failure" "$RUN_STDOUT" "{TEMP_DATABASE}"
+  teardown
+}
+
+test_fetch_not_connected() {
+  setup
+  _run fetch
+  _assert_failed "fails without the remote"
+  assert_contains "says to connect first" "$RUN_STDERR" "not set up; run: sh $SCRIPT connect"
+  assert_not_contains "downloads nothing without the remote" "$CALLS" "copyto"
+  teardown
+}
+
 main() {
   test_help
   test_usage_errors
@@ -386,6 +443,10 @@ main() {
   test_connect_already_connected
   test_connect_keeps_unlisted_remote
   test_connect_trims_pasted_input
+  test_fetch_ok
+  test_fetch_keeps_local_copy
+  test_fetch_download_fails
+  test_fetch_not_connected
   test_summary
 }
 
