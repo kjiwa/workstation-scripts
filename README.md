@@ -252,7 +252,7 @@ A Personal mode client works only for the account that created it, including an 
 rclone sees only files it uploaded, so it uploads the database once, as a new Drive file.
 
 1. Run `install` and `connect`.
-2. Put the database at `~/opt/keepass/Database.kdbx` and upload it:
+2. Put the database at `~/opt/keepass/Database.kdbx`, renaming it if it has another name, and upload it:
 
    ```sh
    rclone copyto ~/opt/keepass/Database.kdbx kdbx-file:keepass/Database.kdbx

@@ -285,16 +285,16 @@ _fetch_database() {
 # _print_remote_settings FILE: KeePassXC keeps these settings in the local
 # database only, and keepassxc-cli cannot set them.
 _print_remote_settings() {
-  _prs_rclone=$(command -v rclone)
+  _print_remote_settings_rclone=$(command -v rclone)
   cat <<EOF
 
 Open $1 in KeePassXC, then enter these once:
   Database > Database Settings... > Remote
   Name: $SYNC_NAME
   Download command:
-    $_prs_rclone copyto $REMOTE:$REMOTE_DATABASE {TEMP_DATABASE}
+    $_print_remote_settings_rclone copyto $REMOTE:$REMOTE_DATABASE {TEMP_DATABASE}
   Upload command:
-    $_prs_rclone copyto {TEMP_DATABASE} $REMOTE:$REMOTE_DATABASE
+    $_print_remote_settings_rclone copyto {TEMP_DATABASE} $REMOTE:$REMOTE_DATABASE
 Then choose Test, Save, OK.
 
 To sync: Database > Remote Sync... > $SYNC_NAME
