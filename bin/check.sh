@@ -29,6 +29,20 @@ _lint_scripts() {
   fi
 }
 
+_check_dotfiles() {
+  _check_dotfiles_dir="$1"
+  _check_dotfiles_files=$(find "$_check_dotfiles_dir" -path "$_check_dotfiles_dir/*/dotfiles/*" -type f -not -path "$_check_dotfiles_dir/.*") || exit 1
+  while IFS= read -r _check_dotfiles_file; do
+    [ -n "$_check_dotfiles_file" ] || continue
+    if ! bash -n "$_check_dotfiles_file"; then
+      printf 'Syntax error in dotfile: %s\n' "$_check_dotfiles_file" >&2
+      exit 1
+    fi
+  done <<EOF
+$_check_dotfiles_files
+EOF
+}
+
 _check_markdown() {
   _check_markdown_dir="$1"
   _check_markdown_files=$(find "$_check_markdown_dir" -name "*.md" -not -path '*/.*') || exit 1
@@ -52,6 +66,7 @@ _run_tests() {
 main() {
   _check_executables "$REPO_DIR"
   _lint_scripts "$REPO_DIR"
+  _check_dotfiles "$REPO_DIR"
   _check_markdown "$REPO_DIR"
   _run_tests "$REPO_DIR"
 }

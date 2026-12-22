@@ -114,6 +114,25 @@ test_fails_on_unreadable_markdown() {
   teardown
 }
 
+test_fails_on_dotfile_syntax_error() {
+  setup
+  mkdir -p "$TEST_TMP/repo/macos/dotfiles"
+  printf 'if true; then\n' >"$TEST_TMP/repo/macos/dotfiles/bashrc"
+  run_capture "$TEST_TMP/repo/bin/check.sh"
+  assert_status "exits 1 on a dotfile syntax error" 1 "$RUN_STATUS"
+  assert_contains "names the dotfile" "$RUN_STDOUT" "$TEST_TMP/repo/macos/dotfiles/bashrc"
+  teardown
+}
+
+test_passes_valid_dotfile() {
+  setup
+  mkdir -p "$TEST_TMP/repo/macos/dotfiles"
+  printf 'export A=1\n' >"$TEST_TMP/repo/macos/dotfiles/bashrc"
+  run_capture "$TEST_TMP/repo/bin/check.sh"
+  assert_status "exits 0 on a valid dotfile" 0 "$RUN_STATUS"
+  teardown
+}
+
 test_fails_when_script_listing_fails() {
   setup
   _create_failing_find "$TEST_TMP/path" '*.sh'
@@ -136,6 +155,8 @@ main() {
   test_fails_on_non_executable_script
   test_fails_on_markdown_without_trailing_newline
   test_fails_on_unreadable_markdown
+  test_fails_on_dotfile_syntax_error
+  test_passes_valid_dotfile
   test_fails_when_script_listing_fails
   test_fails_when_markdown_listing_fails
   test_summary

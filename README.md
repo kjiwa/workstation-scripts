@@ -323,5 +323,5 @@ Run the test suite and repository consistency checks:
 ./bin/check.sh
 ```
 
-`bin/check.sh` validates script executability, lints with ShellCheck (or `sh -n`), checks markdown formatting, and runs
-the unit test suite (`tests/run.sh`).
+`bin/check.sh` validates script executability, lints with ShellCheck (or `sh -n`), syntax-checks the files under any
+`dotfiles/` directory with `bash -n`, checks markdown formatting, and runs the unit test suite (`tests/run.sh`).
