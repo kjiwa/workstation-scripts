@@ -183,6 +183,37 @@ macos/wifi-roam-log.sh
 macos/wifi-roam-log.sh --install-agent
 ```
 
+### macos/setup.sh
+
+Locks the Dock size and makes Homebrew bash the login shell.
+
+```sh
+macos/setup.sh [-h|--help] [-n|--dry-run]
+```
+
+Options:
+- `-n`, `--dry-run`: Print each action as `would run <command>` and change nothing.
+- `-h`, `--help`: Show usage.
+
+Behavior:
+- Sets `com.apple.dock` `tilesize` to 48, `magnification` to false, and `size-immutable` to true, so dragging the Dock
+  separator cannot resize it. Runs `killall Dock` only if a setting changed.
+- Runs `brew install bash` if `$(brew --prefix)/bin/bash` is missing, adds it to `/etc/shells` with `sudo tee -a`, and
+  runs `chsh -s` on it. New login shells pick it up; log out and back in for GUI apps.
+- Skips every setting that already has the wanted value.
+- Runs as the unprivileged user; rejects running as root. Prompts for sudo only to edit `/etc/shells`.
+- Requires macOS (Darwin) and Homebrew.
+
+Examples:
+
+```sh
+# Preview the changes
+macos/setup.sh --dry-run
+
+# Apply them
+macos/setup.sh
+```
+
 ### linux/kdbx-drive.sh
 
 Prepares Ubuntu to sync a KeePass database with Google Drive through KeePassXC's Remote Sync and rclone. The
