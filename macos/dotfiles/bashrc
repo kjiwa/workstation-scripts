@@ -1,0 +1,18 @@
+export PATH="$HOME/.local/bin:$PATH"
+export PRIVACY_DENYLIST_FILE="$HOME/.config/privacy/denylist"
+
+if [ -f "$HOME/google-cloud-sdk/path.bash.inc" ]; then . "$HOME/google-cloud-sdk/path.bash.inc"; fi
+
+case $- in
+  *i*) ;;
+  *) return ;;
+esac
+
+export CLICOLOR=1
+export LSCOLORS=ExGxBxDxCxEgEdxbxgxcxd
+alias ls='ls -G'
+PS1='\u@\h:\W\$ '
+
+if [ -f "$HOME/google-cloud-sdk/completion.bash.inc" ]; then . "$HOME/google-cloud-sdk/completion.bash.inc"; fi
+if command -v fnm >/dev/null 2>&1; then eval "$(fnm env --use-on-cd --shell bash)"; fi
+if command -v pentimento >/dev/null 2>&1; then eval "$(pentimento completion bash)"; fi
