@@ -5,6 +5,9 @@ set -eu
 . "$(CDPATH='' cd "$(dirname "$0")" && pwd -P)/lib/cli.sh"
 
 readonly DOCK_DOMAIN="com.apple.dock"
+DOTFILES_DIR="$(CDPATH='' cd "$(dirname "$0")" && pwd -P)/dotfiles"
+readonly DOTFILES_DIR
+readonly DOTFILES="bashrc bash_profile"
 # Overridable so the tests need not touch /etc/shells.
 readonly SHELLS_FILE="${SETUP_SHELLS_FILE:-/etc/shells}"
 
@@ -17,7 +20,8 @@ _usage() {
   cat <<EOF
 Usage: $PROGRAM [-h|--help] [-n|--dry-run]
 
-Configure macOS: lock the Dock size and make Homebrew bash the login shell.
+Configure macOS: lock the Dock size, link the bash dotfiles, and make Homebrew
+bash the login shell.
 
 Options:
   -n, --dry-run  Print each action as 'would run <command>' and change
@@ -28,6 +32,9 @@ Behavior:
   - Sets the Dock tile size to 48, turns magnification off, and sets
     size-immutable so dragging the Dock separator cannot resize it. Restarts
     the Dock only if a setting changed.
+  - Symlinks ~/.bashrc and ~/.bash_profile to macos/dotfiles in this checkout.
+    Fails before changing anything if either already exists as something
+    else.
   - Installs bash with Homebrew if missing, adds it to /etc/shells, and makes
     it the login shell with chsh.
   - Skips every setting that already has the wanted value.
@@ -72,6 +79,35 @@ _configure_dock() {
   if [ "$_dock_changed" -eq 1 ]; then
     _run killall Dock
   fi
+}
+
+_dotfile_linked() {
+  [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]
+}
+
+_check_dotfile_targets() {
+  for _check_dotfile_targets_name in $DOTFILES; do
+    _check_dotfile_targets_src="$DOTFILES_DIR/$_check_dotfile_targets_name"
+    _check_dotfile_targets_dest="$HOME/.$_check_dotfile_targets_name"
+    if _dotfile_linked "$_check_dotfile_targets_src" "$_check_dotfile_targets_dest"; then
+      continue
+    fi
+    if [ -e "$_check_dotfile_targets_dest" ] || [ -L "$_check_dotfile_targets_dest" ]; then
+      _die "$_check_dotfile_targets_dest already exists; move it aside and rerun"
+    fi
+  done
+}
+
+_link_dotfiles() {
+  for _link_dotfiles_name in $DOTFILES; do
+    _link_dotfiles_src="$DOTFILES_DIR/$_link_dotfiles_name"
+    _link_dotfiles_dest="$HOME/.$_link_dotfiles_name"
+    if _dotfile_linked "$_link_dotfiles_src" "$_link_dotfiles_dest"; then
+      printf 'already set: %s\n' "$_link_dotfiles_dest"
+      continue
+    fi
+    _run ln -s "$_link_dotfiles_src" "$_link_dotfiles_dest"
+  done
 }
 
 _find_brew_bash() {
@@ -132,8 +168,10 @@ main() {
 
   _check_platform
   _check_not_root
+  _check_dotfile_targets
   _find_brew_bash
   _configure_dock
+  _link_dotfiles
   _configure_shell
 }
 

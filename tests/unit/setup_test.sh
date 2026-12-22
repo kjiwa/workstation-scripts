@@ -126,12 +126,13 @@ setup() {
   export ACTION_LOG="$TEST_TMP/actions.log"
   export BREW_PREFIX="$TEST_TMP/brew"
   export SETUP_SHELLS_FILE="$TEST_TMP/shells"
+  export HOME="$TEST_TMP/home"
   export UNAME_OS="Darwin"
   export MOCK_UID=501
   export MOCK_LOGIN_SHELL="/bin/zsh"
   export MOCK_DSCL_EXIT=0
 
-  mkdir -p "$DEFAULTS_STATE"
+  mkdir -p "$DEFAULTS_STATE" "$HOME"
   : > "$DEFAULTS_LOG"
   : > "$ACTION_LOG"
   printf '/bin/bash\n/bin/zsh\n' > "$SETUP_SHELLS_FILE"
@@ -283,6 +284,33 @@ test_login_shell_read_failure_changes_nothing() {
   teardown
 }
 
+test_dotfiles_linked_to_checkout() {
+  setup
+  _set_dock_correct
+  run_capture "$REPO_DIR/macos/setup.sh"
+  assert_status "exits 0" 0 "$RUN_STATUS"
+  assert_eq "links bashrc" "$REPO_DIR/macos/dotfiles/bashrc" "$(readlink "$HOME/.bashrc")"
+  assert_eq "links bash_profile" "$REPO_DIR/macos/dotfiles/bash_profile" "$(readlink "$HOME/.bash_profile")"
+
+  run_capture "$REPO_DIR/macos/setup.sh"
+  assert_status "second run exits 0" 0 "$RUN_STATUS"
+  assert_contains "reports bashrc as set" "$RUN_STDOUT" "already set: $HOME/.bashrc"
+  teardown
+}
+
+test_existing_dotfile_changes_nothing() {
+  setup
+  printf 'mine\n' > "$HOME/.bash_profile"
+  run_capture "$REPO_DIR/macos/setup.sh"
+  assert_status "exits 1 when a dotfile exists" 1 "$RUN_STATUS"
+  assert_contains "names the file" "$RUN_STDOUT" "$HOME/.bash_profile already exists"
+  assert_eq "keeps the existing file" "mine" "$(cat "$HOME/.bash_profile")"
+  assert_eq "links nothing else" ".bash_profile" "$(ls -A "$HOME")"
+  assert_not_contains "writes no Dock default" "$(cat "$DEFAULTS_LOG")" "write"
+  assert_eq "performs no action" "" "$(cat "$ACTION_LOG")"
+  teardown
+}
+
 test_missing_brew_changes_nothing() {
   setup
   rm "$TEST_TMP/bin/brew"
@@ -303,6 +331,8 @@ test_dry_run_changes_nothing() {
   assert_contains "previews the bash install" "$RUN_STDOUT" "would run brew install bash"
   assert_contains "previews the shells file edit" "$RUN_STDOUT" "would add $BREW_PREFIX/bin/bash to $SETUP_SHELLS_FILE"
   assert_contains "previews the shell switch" "$RUN_STDOUT" "would run chsh -s $BREW_PREFIX/bin/bash"
+  assert_contains "previews the bashrc link" "$RUN_STDOUT" "would run ln -s $REPO_DIR/macos/dotfiles/bashrc $HOME/.bashrc"
+  assert_eq "links nothing" "" "$(ls -A "$HOME")"
   assert_not_contains "writes no Dock default" "$(cat "$DEFAULTS_LOG")" "write"
   assert_eq "performs no action" "" "$(cat "$ACTION_LOG")"
   assert_eq "leaves the shells file alone" "/bin/bash
@@ -322,6 +352,8 @@ main() {
   test_shell_already_registered_skips_tee
   test_shell_already_set_skips_chsh
   test_login_shell_read_failure_changes_nothing
+  test_dotfiles_linked_to_checkout
+  test_existing_dotfile_changes_nothing
   test_missing_brew_changes_nothing
   test_dry_run_changes_nothing
   test_summary

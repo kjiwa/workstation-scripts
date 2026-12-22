@@ -185,7 +185,7 @@ macos/wifi-roam-log.sh --install-agent
 
 ### macos/setup.sh
 
-Locks the Dock size and makes Homebrew bash the login shell.
+Locks the Dock size, links the bash dotfiles, and makes Homebrew bash the login shell.
 
 ```sh
 macos/setup.sh [-h|--help] [-n|--dry-run]
@@ -198,6 +198,9 @@ Options:
 Behavior:
 - Sets `com.apple.dock` `tilesize` to 48, `magnification` to false, and `size-immutable` to true, so dragging the Dock
   separator cannot resize it. Runs `killall Dock` only if a setting changed.
+- Symlinks `~/.bashrc` and `~/.bash_profile` to `macos/dotfiles/bashrc` and `macos/dotfiles/bash_profile` in this
+  checkout, so move the checkout only by rerunning the script. Fails before changing anything if either target exists
+  as something other than that link; move it aside first.
 - Runs `brew install bash` if `$(brew --prefix)/bin/bash` is missing, adds it to `/etc/shells` with `sudo tee -a`, and
   runs `chsh -s` on it. New login shells pick it up; log out and back in for GUI apps.
 - Skips every setting that already has the wanted value.
