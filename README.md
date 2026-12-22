@@ -5,7 +5,7 @@ POSIX shell utilities for workstation administration and configuration.
 ## Scripts
 
 Run the `macos/` scripts from a checkout: they source `macos/lib/` relative to their own path, so a copy or a symlink
-to a script does not run. `linux/kdbx-drive.sh` is self-contained and runs from anywhere.
+to a script does not run. The `linux/` scripts are self-contained and run from anywhere.
 
 ### macos/mount-smb.sh
 
@@ -215,6 +215,39 @@ macos/setup.sh --dry-run
 
 # Apply them
 macos/setup.sh
+```
+
+### linux/setup.sh
+
+Turns on the battery charge threshold and disables the rootful Docker daemon on a laptop that runs rootless Docker.
+
+```sh
+sh setup.sh [-h|--help] [-n|--dry-run]
+```
+
+Options:
+- `-n`, `--dry-run`: Print each action as `would run <command>` and change nothing.
+- `-h`, `--help`: Show usage.
+
+Behavior:
+- Enables the UPower charge threshold with `busctl call ... EnableChargeThreshold b true`, which polkit allows for the
+  active session without sudo. Skipped when there is no battery or UPower reports no threshold support.
+- When the user unit `docker.service` is enabled, runs `sudo systemctl disable --now` on whichever of `docker.socket`
+  and `docker.service` are enabled at the system level, socket first so it cannot restart the service. Rootless Docker
+  runs its own dockerd and containerd and is unaffected; the system `containerd.service` is left alone for other
+  runtimes. Skipped when rootless Docker is not enabled.
+- Skips every setting that already has the wanted value.
+- Runs as the unprivileged user; rejects running as root. Prompts for sudo only to disable the Docker units.
+- Requires Linux with UPower and systemd. Does not pin the power profile, which the desktop's power menu sets.
+
+Examples:
+
+```sh
+# Preview the changes
+sh setup.sh --dry-run
+
+# Apply them
+sh setup.sh
 ```
 
 ### linux/kdbx-drive.sh
