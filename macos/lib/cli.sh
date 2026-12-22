@@ -27,6 +27,12 @@ _check_platform() {
   fi
 }
 
+_check_not_root() {
+  if [ "$(id -u)" -eq 0 ]; then
+    _die "do not run as root; run as your normal user (sudo will be requested if needed)"
+  fi
+}
+
 _check_sudo() {
   if ! sudo -v; then
     _die "sudo authentication failed"
