@@ -85,11 +85,21 @@ _dotfile_linked() {
   [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]
 }
 
+# A link into another checkout of this repository, which a rerun repoints.
+_dotfile_stale() {
+  [ -L "$2" ] || return 1
+  case "$(readlink "$2")" in
+    */macos/dotfiles/"$1") return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 _check_dotfile_targets() {
   for _check_dotfile_targets_name in $DOTFILES; do
     _check_dotfile_targets_src="$DOTFILES_DIR/$_check_dotfile_targets_name"
     _check_dotfile_targets_dest="$HOME/.$_check_dotfile_targets_name"
-    if _dotfile_linked "$_check_dotfile_targets_src" "$_check_dotfile_targets_dest"; then
+    if _dotfile_linked "$_check_dotfile_targets_src" "$_check_dotfile_targets_dest" ||
+      _dotfile_stale "$_check_dotfile_targets_name" "$_check_dotfile_targets_dest"; then
       continue
     fi
     if [ -e "$_check_dotfile_targets_dest" ] || [ -L "$_check_dotfile_targets_dest" ]; then
@@ -106,7 +116,7 @@ _link_dotfiles() {
       printf 'already set: %s\n' "$_link_dotfiles_dest"
       continue
     fi
-    _run ln -s "$_link_dotfiles_src" "$_link_dotfiles_dest"
+    _run ln -sfn "$_link_dotfiles_src" "$_link_dotfiles_dest"
   done
 }
 

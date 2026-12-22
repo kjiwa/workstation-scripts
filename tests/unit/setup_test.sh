@@ -298,6 +298,16 @@ test_dotfiles_linked_to_checkout() {
   teardown
 }
 
+test_dotfile_from_moved_checkout_is_repointed() {
+  setup
+  _set_dock_correct
+  ln -s "/old/checkout/macos/dotfiles/bashrc" "$HOME/.bashrc"
+  run_capture "$REPO_DIR/macos/setup.sh"
+  assert_status "exits 0" 0 "$RUN_STATUS"
+  assert_eq "repoints bashrc" "$REPO_DIR/macos/dotfiles/bashrc" "$(readlink "$HOME/.bashrc")"
+  teardown
+}
+
 test_existing_dotfile_changes_nothing() {
   setup
   printf 'mine\n' > "$HOME/.bash_profile"
@@ -331,7 +341,7 @@ test_dry_run_changes_nothing() {
   assert_contains "previews the bash install" "$RUN_STDOUT" "would run brew install bash"
   assert_contains "previews the shells file edit" "$RUN_STDOUT" "would add $BREW_PREFIX/bin/bash to $SETUP_SHELLS_FILE"
   assert_contains "previews the shell switch" "$RUN_STDOUT" "would run chsh -s $BREW_PREFIX/bin/bash"
-  assert_contains "previews the bashrc link" "$RUN_STDOUT" "would run ln -s $REPO_DIR/macos/dotfiles/bashrc $HOME/.bashrc"
+  assert_contains "previews the bashrc link" "$RUN_STDOUT" "would run ln -sfn $REPO_DIR/macos/dotfiles/bashrc $HOME/.bashrc"
   assert_eq "links nothing" "" "$(ls -A "$HOME")"
   assert_not_contains "writes no Dock default" "$(cat "$DEFAULTS_LOG")" "write"
   assert_eq "performs no action" "" "$(cat "$ACTION_LOG")"
@@ -353,6 +363,7 @@ main() {
   test_shell_already_set_skips_chsh
   test_login_shell_read_failure_changes_nothing
   test_dotfiles_linked_to_checkout
+  test_dotfile_from_moved_checkout_is_repointed
   test_existing_dotfile_changes_nothing
   test_missing_brew_changes_nothing
   test_dry_run_changes_nothing
