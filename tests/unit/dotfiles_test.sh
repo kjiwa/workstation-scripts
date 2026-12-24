@@ -22,11 +22,15 @@ _assert_precedes() {
   _assert_precedes_first="$2"
   _assert_precedes_second="$3"
   _assert_precedes_desc="$_assert_precedes_first precedes $_assert_precedes_second"
-  # The text after the first entry, keeping the colon the next entry needs.
-  _assert_precedes_rest=":$_assert_precedes_path:"
-  _assert_precedes_rest=":${_assert_precedes_rest#*":$_assert_precedes_first:"}"
-  case ":$_assert_precedes_path:|$_assert_precedes_rest" in
-    *":$_assert_precedes_first:"*"|"*":$_assert_precedes_second:"*) pass "$_assert_precedes_desc" ;;
+  _assert_precedes_wrapped=":$_assert_precedes_path:"
+  _assert_precedes_head="${_assert_precedes_wrapped%%":$_assert_precedes_first:"*}:"
+  case "$_assert_precedes_wrapped" in
+    *":$_assert_precedes_first:"*) ;;
+    *) _assert_precedes_head="$_assert_precedes_wrapped" ;;
+  esac
+  case "$_assert_precedes_head|$_assert_precedes_wrapped" in
+    *":$_assert_precedes_second:"*"|"*) fail "$_assert_precedes_desc" "PATH is [$_assert_precedes_path]" ;;
+    *"|"*":$_assert_precedes_second:"*) pass "$_assert_precedes_desc" ;;
     *) fail "$_assert_precedes_desc" "PATH is [$_assert_precedes_path]" ;;
   esac
 }
